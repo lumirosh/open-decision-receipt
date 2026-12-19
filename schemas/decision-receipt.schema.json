@@ -248,6 +248,32 @@
             "type": "string"
           }
         },
+        "late_finding": {
+          "type": "object",
+          "description": "Post-seal condition finding placed relative to the parent's execution.",
+          "additionalProperties": false,
+          "required": ["executed_at", "discovered_at", "basis_at_execution", "conditions"],
+          "properties": {
+            "executed_at": {"type": ["string", "null"]},
+            "discovered_at": {"type": "string"},
+            "basis_at_execution": {"enum": ["held", "not_holding", "unknown"]},
+            "conditions": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["state", "effective_at", "relation", "observed_at_execution", "validated_at_execution"],
+                "properties": {
+                  "state": {"enum": ["breached", "stale", "unknown"]},
+                  "effective_at": {"type": ["string", "null"]},
+                  "relation": {"enum": ["not_holding_at_execution", "changed_after_execution", "unknown"]},
+                  "observed_at_execution": {},
+                  "validated_at_execution": {"type": ["string", "null"]}
+                }
+              }
+            }
+          }
+        },
         "conditions": {
           "type": "object",
           "additionalProperties": false,
@@ -271,7 +297,8 @@
                   "observed_value": {},
                   "expected": {},
                   "last_validated_at": {"type": ["string", "null"], "format": "date-time"},
-                  "max_age_seconds": {"type": ["integer", "null"], "minimum": 0}
+                  "max_age_seconds": {"type": ["integer", "null"], "minimum": 0},
+                  "effective_at": {"type": "string", "format": "date-time", "description": "Optional source-asserted time from which the observed value applies; distinct from last_validated_at."}
                 }
               }
             },
@@ -283,7 +310,9 @@
                 "mode": {"enum": ["none", "k_of_n"]},
                 "valid": {"type": "boolean"},
                 "applied": {"type": "boolean"},
-                "authority_hash": {"type": ["string", "null"], "pattern": "^sha256:[a-f0-9]{64}$"}
+                "authority_hash": {"type": ["string", "null"], "pattern": "^sha256:[a-f0-9]{64}$"},
+                "k": {"type": "integer", "minimum": 1},
+                "members": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
               }
             }
           }

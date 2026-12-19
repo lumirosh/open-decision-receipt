@@ -74,7 +74,7 @@ def evaluate_condition(definition: dict, observation: dict | None, evaluated_at:
 
 def _detail(definition: dict, observation: dict | None, state: str) -> dict:
     cid = condition_id(definition)
-    return {
+    detail = {
         "condition_id": cid,
         "name": cid,  # compatibility with the first local test slice
         "source_ref": definition.get("source_ref") or definition.get("ref"),
@@ -87,6 +87,12 @@ def _detail(definition: dict, observation: dict | None, state: str) -> dict:
         "last_validated_at": (observation or {}).get("last_validated_at"),
         "max_age_seconds": definition.get("max_age_seconds"),
     }
+    # Optional, source-asserted time from which the observed value applies in the
+    # world (for example when an alert was raised). Distinct from last_validated_at,
+    # which is when the source last answered. Omitted when the source does not say.
+    if (observation or {}).get("effective_at") is not None:
+        detail["effective_at"] = observation["effective_at"]
+    return detail
 
 
 def _valid_compensation(compensation: dict | None, ids: set[str]) -> bool:
@@ -149,6 +155,8 @@ def evaluate_conditions(
             "valid": comp_valid,
             "applied": applied,
             "authority_hash": authority_hash if compensation else None,
+            **({"k": compensation["k"], "members": sorted(compensation["members"])}
+               if compensation and comp_valid else {}),
         },
     }
 
