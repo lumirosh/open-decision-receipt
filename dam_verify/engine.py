@@ -766,28 +766,35 @@ def late_finding(parent: Receipt, current: dict, evaluated_at: str) -> dict:
             "observed_at_execution": at_execution.get("observed_value"),
             "validated_at_execution": at_execution.get("last_validated_at"),
         }
-    relations = {entry["relation"] for entry in per.values()}
-    same_basis = (
+    current_ids = set(current["conditions"])
+    policy = execution_check.get("compensation") or {}
+    mode = policy.get("mode")
+    k = policy.get("k") if mode == "k_of_n" else len(current_ids) if mode == "none" else None
+    basis = "unknown"
+    if (
         executed is not None
-        and bool(execution_check.get("definition_hash"))
+        and current_ids and current_ids == set(recorded)
+        and execution_check.get("definition_hash")
         and execution_check["definition_hash"] == current.get("definition_hash")
-        and all(cid in recorded for cid in per)
-    )
-    if same_basis and NOT_HOLDING_AT_EXECUTION in relations:
-        # A member breach is decisive only under the historical all-of rule.
-        # The snapshot does not carry the threshold and members for replay.
-        if (execution_check.get("compensation") or {}).get("mode") == "none":
-            basis = "not_holding"
-        else:
-            basis = "unknown"
-    elif same_basis and execution_check.get("holds") is True and relations == {CHANGED_AFTER_EXECUTION} and all(
-        recorded[cid].get("state") == HOLDING
-        and _utc(recorded[cid].get("last_validated_at")) is not None
-        for cid in per
+        and type(k) is int and 1 <= k <= len(current_ids)
+        and (mode != "k_of_n" or (policy.get("valid") is True and policy.get("members") == sorted(current_ids)))
     ):
-        basis = "held"
-    else:
-        basis = "unknown"
+        held = failed = 0
+        for cid in current_ids:
+            relation = per.get(cid, {}).get("relation")
+            if relation == NOT_HOLDING_AT_EXECUTION:
+                failed += 1
+            elif (
+                (relation == CHANGED_AFTER_EXECUTION or current["conditions"][cid]["state"] == HOLDING)
+                and execution_check.get("holds") is True
+                and recorded[cid].get("state") == HOLDING
+                and _utc(recorded[cid].get("last_validated_at")) is not None
+            ):
+                held += 1
+        if held >= k:
+            basis = "held"
+        elif len(current_ids) - failed < k:  # even if all unknowns held
+            basis = "not_holding"
     return {
         "executed_at": executed_at,
         "discovered_at": evaluated_at,
@@ -868,9 +875,9 @@ def check_conditions(
                 f"{finding['executed_at']} - learned at {evaluated_at}; human disposition required"
             )
         elif finding["basis_at_execution"] == "held":
-            child.flag(f"condition changed after the parent executed at {finding['executed_at']} - basis held at execution")
+            child.flag(f"historical conditions satisfy the recorded policy at execution {finding['executed_at']}")
         else:
-            child.flag("change time unknown - cannot tell whether the basis held at execution")
+            child.flag("historical evidence or policy is insufficient - cannot tell whether the basis held at execution")
         event = {
             "event_id": event_id,
             "event_type": "ConditionCheckEvent",

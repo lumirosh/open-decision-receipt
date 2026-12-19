@@ -151,30 +151,53 @@ def test_condition_already_not_holding_at_execution_is_a_late_finding(stores):
     assert receipts.load(parent.decision_id).to_dict() == before  # parent immutable
 
 
-def test_late_breach_does_not_prove_threshold_basis_failed():
+@pytest.mark.parametrize(("second_effective", "relation", "legacy", "expected"), [
+    ("09:30", "changed_after_execution", False, "held"),
+    ("09:19", "not_holding_at_execution", False, "not_holding"),
+    (None, "unknown", False, "unknown"),
+    ("09:30", "changed_after_execution", True, "unknown"),
+])
+def test_late_finding_uses_historical_threshold(stores, monkeypatch, second_effective, relation, legacy, expected):
+    from copy import deepcopy
     from dam_verify.conditions import evaluate_conditions
     from dam_verify.engine import late_finding
 
-    definitions = yaml.safe_load(FIXTURE.read_text())["conditions"]
+    bundles, _, tmp_path = stores
+    path = tmp_path / "bundles" / f"{WORKFLOW}.yaml"
+    bundle = yaml.safe_load(path.read_text())
+    definitions = bundle["conditions"]
     policy = {"mode": "k_of_n", "k": 1,
               "members": ["threat_indicator_active", "host_not_critical"]}
+    bundle["authority_rules"][0]["compensation"] = policy
+    path.write_text(yaml.safe_dump(bundle))
     executed = "2026-11-02T09:20:00Z"
     discovered = "2026-11-02T09:40:00Z"
-    original = evaluate_conditions(definitions, _holding(executed), executed, policy)
-    parent = Receipt(decision_id="threshold-parent", workflow=WORKFLOW,
-                     decision_type="isolate_host", risk_class="high",
-                     check={"conditions_at_execution": original},
-                     execution={"executed_at": executed})
+    monkeypatch.setitem(seal.__globals__, "now_iso", lambda: executed)
+    observations_at_execution = _observations(tmp_path, _holding(executed))
+    receipt = verify_action({**_request(), "compensation": policy}, bundles,
+                            observations=observations_at_execution, evaluated_at=executed)
+    parent = seal(receipt, _execution(), bundles, observations=observations_at_execution, evaluated_at=executed)
+    assert parent.status == SEALED
+    assert not list(Draft202012Validator(SCHEMA).iter_errors(parent.to_dict()))
+    original = parent.check["conditions_at_execution"]
+    if legacy:
+        parent = deepcopy(parent)
+        original = parent.check["conditions_at_execution"]
+        original["compensation"].pop("k", None)
+        original["compensation"].pop("members", None)
     observations = _holding(discovered)
     observations["threat_intel_indicator"].update(observed_value="REVOKED", effective_at="2026-11-02T09:15:00Z")
-    observations["asset_criticality"].update(observed_value="TIER1", effective_at="2026-11-02T09:30:00Z")
-    current = evaluate_conditions(definitions, observations, discovered, policy)
+    observations["asset_criticality"]["observed_value"] = "TIER1"
+    if second_effective:
+        observations["asset_criticality"]["effective_at"] = f"2026-11-02T{second_effective}:00Z"
+    # The current bundle's threshold is not the rule for judging past execution.
+    current = evaluate_conditions(definitions, observations, discovered, {**policy, "k": 2})
     assert original["holds"] and original["compensation"]["applied"]
     assert not current["holds"]
     finding = late_finding(parent, current, discovered)
     assert finding["conditions"]["threat_indicator_active"]["relation"] == "not_holding_at_execution"
-    assert finding["conditions"]["host_not_critical"]["relation"] == "changed_after_execution"
-    assert finding["basis_at_execution"] == "unknown"
+    assert finding["conditions"]["host_not_critical"]["relation"] == relation
+    assert finding["basis_at_execution"] == expected
 
 
 def test_condition_changed_after_execution_keeps_basis_held(stores):

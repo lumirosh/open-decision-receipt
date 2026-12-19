@@ -155,6 +155,8 @@ def evaluate_conditions(
             "valid": comp_valid,
             "applied": applied,
             "authority_hash": authority_hash if compensation else None,
+            **({"k": compensation["k"], "members": sorted(compensation["members"])}
+               if compensation and comp_valid else {}),
         },
     }
 
