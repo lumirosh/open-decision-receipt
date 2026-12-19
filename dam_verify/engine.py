@@ -774,7 +774,12 @@ def late_finding(parent: Receipt, current: dict, evaluated_at: str) -> dict:
         and all(cid in recorded for cid in per)
     )
     if same_basis and NOT_HOLDING_AT_EXECUTION in relations:
-        basis = "not_holding"
+        # A member breach is decisive only under the historical all-of rule.
+        # The snapshot does not carry the threshold and members for replay.
+        if (execution_check.get("compensation") or {}).get("mode") == "none":
+            basis = "not_holding"
+        else:
+            basis = "unknown"
     elif same_basis and execution_check.get("holds") is True and relations == {CHANGED_AFTER_EXECUTION} and all(
         recorded[cid].get("state") == HOLDING
         and _utc(recorded[cid].get("last_validated_at")) is not None

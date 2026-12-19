@@ -151,6 +151,32 @@ def test_condition_already_not_holding_at_execution_is_a_late_finding(stores):
     assert receipts.load(parent.decision_id).to_dict() == before  # parent immutable
 
 
+def test_late_breach_does_not_prove_threshold_basis_failed():
+    from dam_verify.conditions import evaluate_conditions
+    from dam_verify.engine import late_finding
+
+    definitions = yaml.safe_load(FIXTURE.read_text())["conditions"]
+    policy = {"mode": "k_of_n", "k": 1,
+              "members": ["threat_indicator_active", "host_not_critical"]}
+    executed = "2026-11-02T09:20:00Z"
+    discovered = "2026-11-02T09:40:00Z"
+    original = evaluate_conditions(definitions, _holding(executed), executed, policy)
+    parent = Receipt(decision_id="threshold-parent", workflow=WORKFLOW,
+                     decision_type="isolate_host", risk_class="high",
+                     check={"conditions_at_execution": original},
+                     execution={"executed_at": executed})
+    observations = _holding(discovered)
+    observations["threat_intel_indicator"].update(observed_value="REVOKED", effective_at="2026-11-02T09:15:00Z")
+    observations["asset_criticality"].update(observed_value="TIER1", effective_at="2026-11-02T09:30:00Z")
+    current = evaluate_conditions(definitions, observations, discovered, policy)
+    assert original["holds"] and original["compensation"]["applied"]
+    assert not current["holds"]
+    finding = late_finding(parent, current, discovered)
+    assert finding["conditions"]["threat_indicator_active"]["relation"] == "not_holding_at_execution"
+    assert finding["conditions"]["host_not_critical"]["relation"] == "changed_after_execution"
+    assert finding["basis_at_execution"] == "unknown"
+
+
 def test_condition_changed_after_execution_keeps_basis_held(stores):
     bundles, receipts, tmp_path = stores
     parent = _sealed_parent(bundles, receipts, tmp_path)

@@ -81,6 +81,8 @@ An observation may carry `effective_at`, the source-asserted time from which its
 
 Without `effective_at`, or for a stale or unknown state, the relation is `unknown`. `effective_at` is the source's assertion; ODR records it and does not verify it. The time relation alone does not establish the historical basis. A missing execution-time condition or a changed condition definition set leaves `basis_at_execution` unknown; `held` requires a passing execution check and a holding observation for each affected condition.
 
+With historical threshold compensation (`k_of_n`), a member breach does not by itself establish failure of the aggregate basis. ODR preserves the per-condition relation and reports the aggregate basis as `unknown` when that threshold cannot be replayed from the execution snapshot.
+
 When the basis was `not_holding` at execution, scoped revalidation is refused: a condition that holds again now cannot validate an execution that already ran on a broken basis, and re-authorizing the same action would record it as validated. The child stays in `needs_human_review` for a human disposition, such as recall, confirmation or accepted exception. The sealed parent is unchanged.
 
 ## Interruption and closure outcomes
