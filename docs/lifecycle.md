@@ -70,6 +70,19 @@ Sealed parent receipt
 → re-establish authority before any new action
 ```
 
+### Late findings: changed afterwards, or already broken?
+
+A post-seal condition check can learn one of two different things:
+
+- the condition stopped holding **after** the action ran, so the basis held at execution;
+- the condition had **already** stopped holding when the action ran, and the system learned it later.
+
+An observation may carry `effective_at`, the source-asserted time from which its value applies (for example when an alert was raised). It is distinct from `last_validated_at`, which is when the source last answered. `check_conditions` compares `effective_at` with the parent's `executed_at` and records a `late_finding` on the linked child: `basis_at_execution` is `held`, `not_holding` or `unknown`, with the per-condition relation, the time it was learned and what the record held at execution. The `ConditionCheckEvent` carries the same `basis_at_execution`, `parent_executed_at` and `evaluated_at`.
+
+Without `effective_at`, or for a stale or unknown state, the relation is `unknown`. `effective_at` is the source's assertion; ODR records it and does not verify it. The time relation alone does not establish the historical basis. A missing execution-time condition or a changed condition definition set leaves `basis_at_execution` unknown; `held` requires a passing execution check and a holding observation for each affected condition.
+
+When the basis was `not_holding` at execution, scoped revalidation is refused: a condition that holds again now cannot validate an execution that already ran on a broken basis, and re-authorizing the same action would record it as validated. The child stays in `needs_human_review` for a human disposition, such as recall, confirmation or accepted exception. The sealed parent is unchanged.
+
 ## Interruption and closure outcomes
 
 `Held`, `Rejected`, `Expired`, `Revoked`, `Cancelled`, `PartialEffect`, `Compensated`, `ResultUnknown`, `Remediated`, `Superseded`, and `ClosedWithException` are explicit outcomes. Revocation during prepared or committed work requires best-effort stop, result observation, partial-effect reconciliation, and compensation or named-human escalation.

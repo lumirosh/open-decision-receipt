@@ -38,6 +38,8 @@ A satisfied equality condition does not automatically establish that an external
 
 An observation's `last_validated_at` later than its condition-evaluation timestamp is `unknown`, including a sub-second difference; the default evaluation clock uses whole-second `now_iso()` timestamps.
 
+An observation's optional `effective_at` is the source's claim about when its value began to apply. A late finding that places a breach before or after execution is only as good as that claim, and the reference implementation compares a single `effective_at` per condition. A source that never states one yields `unknown`. Post-seal authority changes (`watch`) do not yet carry an effective time, so they cannot separate a prospective revocation from authority that was already absent when the action ran.
+
 ## Human approval is not automatically good approval
 
 The receipt binds explicit approval to an asserted approver, assigned role, authority snapshot, expiry, and canonical action. The reference implementation does not prove cryptographic identity, organizational authority beyond the supplied bundle, competence, independence, freedom from pressure, or authorship.

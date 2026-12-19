@@ -31,14 +31,22 @@ from .receipt import (
     AUTHORIZED, DENIED, NEEDS_HUMAN_REVIEW, UNKNOWN, SEALED,
 )
 from .conditions import (
+    BREACHED,
     ObservationsStore,
+    _utc,
     canonical_condition_definitions,
     compensation_refused,
     condition_refs,
     evaluate_conditions,
     failed_conditions,
+    HOLDING,
     holding_condition_ids,
 )
+
+# Relation of a post-seal condition finding to the parent's execution.
+NOT_HOLDING_AT_EXECUTION = "not_holding_at_execution"
+CHANGED_AFTER_EXECUTION = "changed_after_execution"
+RELATION_UNKNOWN = "unknown"
 
 
 # ---------------------------------------------------------------- bundle store
@@ -718,6 +726,71 @@ def _already_paused(store: ReceiptStore, parent_id: str, current: dict) -> bool:
     return False
 
 
+def late_finding(parent: Receipt, current: dict, evaluated_at: str) -> dict:
+    """Place each failed condition relative to the parent's execution.
+
+    Two different facts must not collapse into one: a condition that stopped
+    holding after the action ran (the basis held at execution) and a condition
+    that had already stopped holding when the action ran but was learned later.
+    Only a source-asserted ``effective_at`` on a breached observation can separate
+    them. Without it, or for stale or unknown states, the relation is unknown:
+    unknown is reported as unknown, never as held.
+    """
+    executed_at = (parent.execution or {}).get("executed_at")
+    executed = _utc(executed_at)
+    evaluated = _utc(evaluated_at)
+    execution_check = parent.check.get("conditions_at_execution") or {}
+    recorded = execution_check.get("conditions", {})
+    per = {}
+    for item in failed_conditions(current):
+        cid = item["condition_id"]
+        effective_at = item.get("effective_at")
+        effective = _utc(effective_at)
+        if (
+            item["state"] != BREACHED
+            or executed is None
+            or effective is None
+            or evaluated is None
+            or effective > evaluated
+        ):
+            relation = RELATION_UNKNOWN
+        elif effective <= executed:
+            relation = NOT_HOLDING_AT_EXECUTION
+        else:
+            relation = CHANGED_AFTER_EXECUTION
+        at_execution = recorded.get(cid) or {}
+        per[cid] = {
+            "state": item["state"],
+            "effective_at": effective_at,
+            "relation": relation,
+            "observed_at_execution": at_execution.get("observed_value"),
+            "validated_at_execution": at_execution.get("last_validated_at"),
+        }
+    relations = {entry["relation"] for entry in per.values()}
+    same_basis = (
+        executed is not None
+        and bool(execution_check.get("definition_hash"))
+        and execution_check["definition_hash"] == current.get("definition_hash")
+        and all(cid in recorded for cid in per)
+    )
+    if same_basis and NOT_HOLDING_AT_EXECUTION in relations:
+        basis = "not_holding"
+    elif same_basis and execution_check.get("holds") is True and relations == {CHANGED_AFTER_EXECUTION} and all(
+        recorded[cid].get("state") == HOLDING
+        and _utc(recorded[cid].get("last_validated_at")) is not None
+        for cid in per
+    ):
+        basis = "held"
+    else:
+        basis = "unknown"
+    return {
+        "executed_at": executed_at,
+        "discovered_at": evaluated_at,
+        "basis_at_execution": basis,
+        "conditions": per,
+    }
+
+
 def check_conditions(
     store: ReceiptStore,
     bundles: BundleStore,
@@ -782,6 +855,17 @@ def check_conditions(
             item["condition_id"] for item in child.check["failed_conditions"]
         )
         child.flag(f"condition no longer holding ({current['aggregate']}) - paused for scoped revalidation")
+        finding = late_finding(r, current, evaluated_at)
+        child.check["late_finding"] = finding
+        if finding["basis_at_execution"] == "not_holding":
+            child.flag(
+                f"late finding: condition already not holding when the parent executed at "
+                f"{finding['executed_at']} - learned at {evaluated_at}; human disposition required"
+            )
+        elif finding["basis_at_execution"] == "held":
+            child.flag(f"condition changed after the parent executed at {finding['executed_at']} - basis held at execution")
+        else:
+            child.flag("change time unknown - cannot tell whether the basis held at execution")
         event = {
             "event_id": event_id,
             "event_type": "ConditionCheckEvent",
@@ -791,6 +875,9 @@ def check_conditions(
             "reason": f"condition {current['aggregate']}",
             "condition_definition_hash": current["definition_hash"],
             "aggregate": current["aggregate"],
+            "evaluated_at": evaluated_at,
+            "parent_executed_at": finding["executed_at"],
+            "basis_at_execution": finding["basis_at_execution"],
         }
         store.save_event(event)
         store.save(child)
@@ -820,6 +907,15 @@ def revalidate(
         return receipt
     if receipt.authority.get("consumed_at"):
         receipt.flag("scoped revalidation refused: consumed authority cannot be reset")
+        return receipt
+    if (receipt.check.get("late_finding") or {}).get("basis_at_execution") == "not_holding":
+        # A condition that holds again now says nothing about the action that already
+        # ran on a broken basis. Re-authorizing the same action here would record it
+        # as validated (and, for a non-idempotent action, a second execution).
+        receipt.flag(
+            "scoped revalidation refused: the basis was not holding when the parent executed; "
+            "a condition holding now cannot validate that execution - record a human disposition"
+        )
         return receipt
     required_scope = sorted(receipt.check.get("revalidation_scope") or [])
     if not required_scope:
