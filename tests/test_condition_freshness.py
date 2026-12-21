@@ -306,7 +306,7 @@ def test_post_seal_stale_pause_distinguished(bundle_store, receipt_store, tmp_pa
     assert failed["host_not_critical"]["state"] == STALE
 
 
-def test_scoped_revalidation_resumes_via_linked_child(bundle_store, receipt_store, tmp_path):
+def test_scoped_revalidation_reviews_without_another_execution(bundle_store, receipt_store, tmp_path):
     obs = _write_observations(tmp_path, "conditioned_containment", _holding_obs())
     parent = _sealed(verify_action(_request(), bundle_store, observations=obs, evaluated_at=EVALUATED_AT), bundle_store, obs)
     receipt_store.save(parent)
@@ -319,9 +319,9 @@ def test_scoped_revalidation_resumes_via_linked_child(bundle_store, receipt_stor
 
     restored = _write_observations(tmp_path, "conditioned_containment", _holding_obs())
     resumed = revalidate(child, bundle_store, restored, evaluated_at=EVALUATED_AT)
-    assert resumed.status == AUTHORIZED
-    resumed = seal(resumed, _execution(), bundle_store, observations=restored, evaluated_at=EVALUATED_AT)
-    assert resumed.status == SEALED
+    assert resumed.status == NEEDS_HUMAN_REVIEW
+    with pytest.raises(ValueError):
+        seal(resumed, _execution(), bundle_store, observations=restored, evaluated_at=EVALUATED_AT)
     assert resumed.parent_receipt_id == parent.decision_id  # linked child semantics
     assert resumed.check["conditions"]["holds"] is True
 
