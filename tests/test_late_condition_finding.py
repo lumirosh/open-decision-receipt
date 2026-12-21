@@ -279,16 +279,23 @@ def test_revalidation_refused_when_basis_was_not_holding_at_execution(stores):
         seal(result, _execution(), bundles, observations=cleared, evaluated_at=discovered_at)
 
 
-def test_revalidation_still_resumes_when_change_came_after_execution(stores):
+@pytest.mark.parametrize("offset", [timedelta(minutes=10), None])
+def test_revalidation_of_past_execution_is_review_only(stores, offset):
     bundles, receipts, tmp_path = stores
     parent = _sealed_parent(bundles, receipts, tmp_path)
     children, _, discovered_at = _late_check(
-        bundles, receipts, tmp_path, parent, effective_offset=timedelta(minutes=10))
+        bundles, receipts, tmp_path, parent, effective_offset=offset)
 
     cleared = _observations(tmp_path, _holding(discovered_at))
     result = revalidate(children[0], bundles, cleared, evaluated_at=discovered_at)
 
-    assert result.status == AUTHORIZED  # existing resume path unchanged
+    assert result.status == NEEDS_HUMAN_REVIEW
+    assert result.check["conditions"]["holds"]
+    from dam_verify.engine import approve
+    with pytest.raises(ValueError, match="historical review"):
+        approve(result, "reviewer", bundles, "reviewer")
+    with pytest.raises(ValueError, match="historical review"):
+        seal(result, _execution(), bundles, observations=cleared, evaluated_at=discovered_at)
 
 
 def test_late_check_is_idempotent(stores):

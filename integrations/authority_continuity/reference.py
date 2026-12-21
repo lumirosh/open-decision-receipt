@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import json
 import sqlite3
 import tempfile
+from uuid import uuid4
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,7 +26,10 @@ WHEN NEW.generation < OLD.generation BEGIN SELECT RAISE(ABORT, 'basis generation
 CREATE TRIGGER IF NOT EXISTS basis_change_requires_generation BEFORE UPDATE ON basis
 WHEN (NEW.snapshot <> OLD.snapshot OR NEW.enabled <> OLD.enabled) AND NEW.generation <= OLD.generation
 BEGIN SELECT RAISE(ABORT, 'basis change requires a new generation'); END;
-CREATE TABLE IF NOT EXISTS effects(operation TEXT PRIMARY KEY, action_hash TEXT NOT NULL, owner TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS assignments(operation TEXT PRIMARY KEY NOT NULL,
+ obligation TEXT NOT NULL, action_hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS effects(operation TEXT PRIMARY KEY, action_hash TEXT NOT NULL, owner TEXT NOT NULL,
+ obligation TEXT NOT NULL UNIQUE, attempt_id TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS journal(operation TEXT PRIMARY KEY, status TEXT NOT NULL, detail TEXT NOT NULL);
 INSERT OR IGNORE INTO basis VALUES(1,1,'basis-v1',1);
 """
@@ -61,9 +65,32 @@ def _expiry(receipt):
     return value.isoformat()
 
 
+def assign(path, obligation, decision_id, action_hash):
+    """Trusted schedule owner only, not the worker. One line may have several grants."""
+    if any(not isinstance(x, str) or not x or x.strip() != x for x in (obligation, decision_id, action_hash)):
+        raise ValueError("invalid obligation binding")
+    with _connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM assignments WHERE obligation=? AND action_hash<>?",
+                        (obligation, action_hash)).fetchone():
+            raise ValueError("obligation payload conflict")
+        conn.execute("INSERT INTO assignments VALUES(?,?,?)", (decision_id, obligation, action_hash))
+        conn.commit()
+
+
+def _obligation(conn, decision_id, digest):
+    row = conn.execute("SELECT obligation FROM assignments WHERE operation=? AND action_hash=?",
+                       (decision_id, digest)).fetchone()
+    if not row:
+        raise ValueError("missing or conflicting obligation assignment")
+    return row[0]
+
+
 def register(path, receipt, generation, snapshot, owner, epoch):
     """Import an actual, unused ODR authorization as trusted fixture input."""
     generation, epoch = _int(generation, "generation"), _int(epoch, "epoch")
+    if receipt.parent_receipt_id or "late_finding" in receipt.check:
+        raise ValueError("historical review is not a new grant")
     if receipt.status != AUTHORIZED or not receipt.decision_id:
         raise ValueError("receipt is not authorized")
     action = receipt.request.get("canonical_action")
@@ -87,6 +114,7 @@ def register(path, receipt, generation, snapshot, owner, epoch):
 
     with _connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        _obligation(conn, receipt.decision_id, digest)
         current = conn.execute("SELECT generation,snapshot,enabled FROM basis WHERE id=1").fetchone()
         if current != (generation, snapshot, 1):
             raise ValueError("basis does not match registration")
@@ -108,6 +136,7 @@ def _row(conn, operation):
 def pay(path, operation, action, owner, epoch):
     """Atomically validate, consume and record one synthetic local effect."""
     epoch = _int(epoch, "epoch")
+    attempt_id = uuid4().hex
     encoded = json.dumps(action, sort_keys=True)
     digest = sha256_of(action)
     with _connect(path) as conn:
@@ -123,8 +152,14 @@ def pay(path, operation, action, owner, epoch):
             if consumed: raise ValueError("grant consumed")
             expiry = datetime.fromisoformat(expires)
             if expiry <= datetime.now(timezone.utc): raise ValueError("approval expired")
+            line = _obligation(conn, operation, digest)
+            if conn.execute("SELECT 1 FROM effects WHERE obligation=?", (line,)).fetchone():
+                raise ValueError("obligation already paid")
+            if conn.execute("""SELECT 1 FROM journal JOIN assignments USING(operation)
+                               WHERE obligation=? AND status='UNKNOWN'""", (line,)).fetchone():
+                raise ValueError("prior outcome unknown: hold for reconciliation")
             conn.execute("UPDATE grants SET consumed=1 WHERE operation=?", (operation,))
-            conn.execute("INSERT INTO effects VALUES(?,?,?)", (operation, digest, owner))
+            conn.execute("INSERT INTO effects VALUES(?,?,?,?,?)", (operation, digest, owner, line, attempt_id))
             conn.commit()
             return "paid"
         except Exception:
@@ -219,6 +254,7 @@ def demo(out=None):
     receipt = verify_action({"workflow":"synthetic","actor":"neutral_actor","action":"pay_synthetic","params":{"amount":7}}, bundles)
     approve(receipt, "neutral_approver", bundles, "reviewer")
     db = root / "reference.sqlite"
+    assign(db, "demo:line:1", receipt.decision_id, receipt.request["action_hash"])
     register(db, receipt, 1, "basis-v1", "worker", 1)
     pay(db, receipt.decision_id, canonical_action("synthetic", "pay_synthetic", {"amount":7}), "worker", 1)
     registry = {"decision-demo": {"operation": receipt.decision_id, "approval_id": receipt.decision_id, "action_hash": receipt.authority["action_hash"], "old_owner":"worker", "old_epoch":1, "new_owner":"observer"}}

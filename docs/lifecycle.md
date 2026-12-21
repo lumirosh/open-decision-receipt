@@ -72,6 +72,8 @@ Sealed parent receipt
 
 ### Late findings: changed afterwards, or already broken?
 
+A post-seal condition child is for review only. Even when its current conditions clear, historical `held` or `unknown` does not authorize another execution. Use a fresh decision for new work; a fresh decision is not evidence that another payment is due.
+
 A post-seal condition check can learn one of two different things:
 
 - the condition stopped holding **after** the action ran, so the basis held at execution;

@@ -123,9 +123,9 @@ def main() -> int:
             child, bundles, restored, evaluated_at=EVALUATED_AT,
             condition_ids=["vendor-attestation"],
         )
-        child = seal(child, execution(child), bundles, restored, evaluated_at=EVALUATED_AT)
-        print_check("4. SCOPED REVALIDATION", child, "SEALED")
-        print("RESUMED                      linked child; sealed parent unchanged")
+        assert child.status == "needs_human_review" and child.check["conditions"]["holds"]
+        print_check("4. SCOPED REVALIDATION", child, "REVIEW ONLY")
+        print("CURRENT CONDITIONS HOLD      no new execution; sealed parent unchanged")
 
         request = dict(REQUEST) | {
             "compensation": {

@@ -419,6 +419,12 @@ def verify_action(
     return r
 
 
+def _historical_review(receipt: Receipt) -> bool:
+    return "late_finding" in receipt.check or bool(
+        receipt.parent_receipt_id and "revalidation_scope" in receipt.check
+    )
+
+
 def approve(
     r: Receipt,
     approver: str,
@@ -432,6 +438,8 @@ def approve(
         raise ValueError(f"cannot approve receipt in status '{r.status}'")
     if r.check.get("missing"):
         raise ValueError(f"cannot approve with missing evidence: {r.check['missing']}")
+    if _historical_review(r):
+        raise ValueError("historical review requires a fresh decision for execution")
     if r.check.get("failed_conditions"):
         raise ValueError("cannot approve failed conditions directly; scoped revalidation is required")
     if r.authority.get("consumed_at"):
@@ -478,6 +486,8 @@ def seal(
     Hash divergence between check and execution = TOCTOU: refuse to seal."""
     if r.authority.get("consumed_at"):
         raise ValueError("cannot reuse consumed single-use authority")
+    if _historical_review(r):
+        raise ValueError("historical review cannot seal another execution")
     if r.status != AUTHORIZED:
         raise ValueError(f"cannot seal receipt in status '{r.status}'")
 
@@ -973,6 +983,9 @@ def revalidate(
         return receipt
 
     receipt.check["revalidated_at"] = evaluated_at
+    if _historical_review(receipt):
+        receipt.flag("current conditions hold; historical review grants no execution authority")
+        return receipt
     if rule.get("requires_human", True):
         if not (approver and approver_role):
             receipt.flag("human approval still required after condition revalidation")

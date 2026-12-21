@@ -47,6 +47,7 @@ def run_case(name):
         if not receipt.check.get('failed_conditions') and not receipt.check.get('missing'):
             approve(receipt, 'reviewer-1', bundles, 'reviewer')
             events.append('synthetic_approval')
+            resource.assign(db, 'appraisal:1', receipt.decision_id, sha256_of(action))
             resource.register(db, receipt, 1, 'basis-v1', 'worker', 1)
             events.append('grant_registered')
             if name in {'source_before_gate', 'bypass_gate'}:
