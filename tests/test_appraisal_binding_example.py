@@ -59,8 +59,12 @@ def test_appraisal_resource_composition_observes_effects_not_just_seals():
             assert row['effects'][0]['action_hash'] == row['recorded_action_hash']
             assert row['effects'][0]['operation'] == row['receipt']['decision_id']
     by_name = {r['case']: r for r in rows}
-    for name in ('changed_action', 'resource_withdrawal', 'restored_basis'):
-        assert by_name[name]['resource_refusals'] == ['basis or action commitment changed']
+    assert {name: by_name[name]['resource_refusals'] for name in
+            ('changed_action', 'resource_withdrawal', 'restored_basis')} == {
+        'changed_action': ['action commitment changed'],
+        'resource_withdrawal': ['basis withdrawn'],
+        'restored_basis': ['basis changed since approval'],
+    }
     assert by_name['repeat_grant']['resource_refusals'] == ['grant consumed']
     assert by_name['source_after_gate']['gate'] == 'PASS'
     assert by_name['bypass_gate']['gate'] == 'HOLD'

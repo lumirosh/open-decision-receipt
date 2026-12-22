@@ -48,7 +48,7 @@ The resource checks its own action, basis, owner, expiry and consumption before 
 | **Exposed:** matching trusted appraisal contradicts fixture truth | `sealed` | 1 | 1 |
 | Same consumed grant called twice | First receipt remains `sealed`; second call refused | 2 | 1 |
 
-Each row starts a distinct fresh operation. These are not one payment run or a security success rate. Calls include refused attempts; effects are native committed local rows. The JSON retains exact reasons/hashes. The existing resource uses `basis or action commitment changed` for both failures; this experiment does not invent finer native reason codes.
+Each row starts a distinct fresh operation. These are not one payment run or a security success rate. Calls include refused attempts; effects are native committed local rows. The JSON retains exact reasons/hashes. The resource names each cause it finds: `action commitment changed`, `basis withdrawn` or `basis changed since approval`. When a basis and an action finding both apply, both are recorded.
 
 ### Formation is not continuity
 
