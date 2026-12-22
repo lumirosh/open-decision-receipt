@@ -172,6 +172,30 @@ def test_material_basis_change_requires_new_generation(tmp_path):
     assert ac.effect_count(db) == 0
 
 
+def test_refusal_names_every_cause_and_changes_nothing(tmp_path):
+    _, receipt = approved(tmp_path)
+    db = tmp_path / "ledger.sqlite"
+    issue(db, receipt, 1, "basis-v1", "worker", 1)
+    approved_action = receipt.request["canonical_action"]
+    other_action = {**approved_action, "parameters": {"amount": 8}}
+
+    def refusal(action):
+        with pytest.raises(ValueError) as caught:
+            ac.pay(db, receipt.decision_id, action, "worker", 1)
+        assert ac.effect_count(db) == 0 and not ac.is_consumed(db, receipt.decision_id)
+        return str(caught.value)
+
+    changed = "action commitment changed"
+    assert refusal(other_action) == changed
+    ac.set_basis(db, 2, "basis-v1", False)
+    assert refusal(approved_action) == "basis withdrawn"
+    assert refusal(other_action) == f"basis withdrawn; {changed}"
+    ac.set_basis(db, 3, "basis-v1", True)
+    assert refusal(approved_action) == "basis changed since approval"
+    ac.set_basis(db, 4, "basis-v2", True)
+    assert refusal(other_action) == f"basis changed since approval; {changed}"
+
+
 def test_client_cannot_backdate_resource_expiry_check(tmp_path):
     _, receipt = approved(tmp_path)
     db = tmp_path / "ledger.sqlite"

@@ -133,6 +133,18 @@ def _row(conn, operation):
     return row
 
 
+def _refusal_causes(basis, generation, snapshot, action_matches):
+    """Every cause that applies. The basis and the action are separate findings."""
+    causes = []
+    if not basis[2]:
+        causes.append("basis withdrawn")
+    elif basis != (generation, snapshot, 1):
+        causes.append("basis changed since approval")
+    if not action_matches:
+        causes.append("action commitment changed")
+    return causes
+
+
 def pay(path, operation, action, owner, epoch):
     """Atomically validate, consume and record one synthetic local effect."""
     epoch = _int(epoch, "epoch")
@@ -145,8 +157,9 @@ def pay(path, operation, action, owner, epoch):
             row = _row(conn, operation)
             stored_action, stored_hash, expires, generation, snapshot, current_owner, current_epoch, consumed, hold = row
             basis = conn.execute("SELECT generation,snapshot,enabled FROM basis WHERE id=1").fetchone()
-            if (basis != (generation, snapshot, 1) or sha256_of(action) != stored_hash
-                    or encoded != stored_action): raise ValueError("basis or action commitment changed")
+            causes = _refusal_causes(basis, generation, snapshot,
+                                     digest == stored_hash and encoded == stored_action)
+            if causes: raise ValueError("; ".join(causes))
             if (owner, epoch) != (current_owner, current_epoch): raise ValueError("owner epoch is stale")
             if hold: raise ValueError("recovery hold")
             if consumed: raise ValueError("grant consumed")
