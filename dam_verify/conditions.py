@@ -65,6 +65,14 @@ def evaluate_condition(definition: dict, observation: dict | None, evaluated_at:
     max_age = definition.get("max_age_seconds")
     if not isinstance(max_age, int) or isinstance(max_age, bool) or max_age < 0:
         return UNKNOWN
+    # The source may put its own end on an answer (the ``exp`` of a signed status list).
+    # That can shorten what the policy allows and never extend it.
+    if observation.get("expires_at") is not None:
+        expires = _utc(observation["expires_at"])
+        if expires is None:
+            return UNKNOWN
+        if evaluated >= expires:
+            return STALE
     if (evaluated - validated).total_seconds() > max_age:
         return STALE
     if "observed_value" not in observation or "expected_value" not in definition:
@@ -92,6 +100,11 @@ def _detail(definition: dict, observation: dict | None, state: str) -> dict:
     # which is when the source last answered. Omitted when the source does not say.
     if (observation or {}).get("effective_at") is not None:
         detail["effective_at"] = observation["effective_at"]
+    # Which observation this was, and when it was fetched. Fetching it again does not
+    # make it newer: only last_validated_at, the source's own time, counts for age.
+    for key in ("observation_id", "observation_digest", "retrieved_at", "expires_at"):
+        if (observation or {}).get(key) is not None:
+            detail[key] = observation[key]
     return detail
 
 

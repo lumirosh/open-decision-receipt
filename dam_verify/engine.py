@@ -13,7 +13,9 @@ Core invariants:
      bounded and are still replayable and watchable.
   5. seal() refuses to seal when check-time and execution-time context hashes
      diverge and routes the attempt back to human review.
-  6. watch() preserves sealed receipts, appends a ReopenEvent, and starts a
+  6. pre_commit_check() asks whether an unspent authorization can still be relied
+     on. It spends nothing and leaves a record.
+  7. watch() preserves sealed receipts, appends a ReopenEvent, and starts a
      linked child lifecycle when their evidence basis changes.
 """
 from __future__ import annotations
@@ -28,7 +30,7 @@ import yaml
 
 from .receipt import (
     Receipt, now_iso, sha256_of,
-    AUTHORIZED, DENIED, NEEDS_HUMAN_REVIEW, UNKNOWN, SEALED,
+    AUTHORIZED, DENIED, NEEDS_HUMAN_REVIEW, REVOKED, UNKNOWN, SEALED,
 )
 from .conditions import (
     BREACHED,
@@ -169,7 +171,54 @@ def authority_snapshot(bundle: dict | None, req: dict) -> dict | None:
     if bundle.get("conditions"):
         snapshot["conditions"] = canonical_condition_definitions(bundle["conditions"])
         snapshot["compensation"] = copy.deepcopy(rule.get("compensation"))
+        if "after_condition_failure" in rule:
+            snapshot["after_condition_failure"] = rule["after_condition_failure"]
+    for field in ("requires_adoption_record", "late_adoption_record"):
+        if field in rule:
+            snapshot[field] = rule[field]
     return snapshot
+
+
+def policy_adoption(bundle: dict | None) -> dict:
+    """Who adopted this policy, and whether a record of that is available to us.
+
+    Referenced, not verified. Kept out of the authority hash on purpose: a missing
+    record leaves the adoption unverified, it does not undo an approval.
+    """
+    stated = (bundle or {}).get("adoption") or {}
+    record = stated.get("record")
+    available = isinstance(record, dict) and bool(record.get("ref")) and bool(record.get("digest"))
+    return {
+        "policy_version": (bundle or {}).get("version"),
+        "adopted_by": stated.get("adopted_by"),
+        "effective_at": stated.get("effective_at"),
+        "record": copy.deepcopy(record) if available else None,
+        "status": "record_available" if available else "record_unavailable",
+    }
+
+
+def _adoption_concern(rule: dict, at_approval: dict | None, now: dict) -> dict | None:
+    """Why a rule that requires its adoption record cannot be relied on now, or None.
+
+    The digest is the record. Its ``ref`` is only an address, and may move.
+    """
+    if not rule.get("requires_adoption_record"):
+        return None
+    if now["status"] != "record_available":
+        return {"reason": "policy requires the record of its own adoption before use, and it is not available"}
+    seen = (at_approval or {}).get("record")
+    if seen and seen["digest"] != now["record"]["digest"]:
+        return {"reason": "the policy's adoption record is not the one on file at approval: "
+                          "a person must say whether its basis changed", "needs_new_approval": True}
+    late = rule.get("late_adoption_record")
+    if seen or late == "accept":
+        return None
+    return {
+        "reason": "the policy's adoption record arrived after this approval: " + (
+            "policy requires a new approval" if late == "reapproval" else "policy does not say whether it counts"),
+        "needs_new_approval": True,
+        "question": None if late == "reapproval" else "late_adoption_record",
+    }
 
 
 def authority_hash(bundle: dict | None, req: dict) -> str | None:
@@ -235,8 +284,8 @@ class ReceiptStore:
         path = self.root / f"{r.decision_id}.json"
         if path.exists():
             existing = Receipt(**json.loads(path.read_text()))
-            if existing.status == SEALED and existing.to_dict() != r.to_dict():
-                raise ValueError(f"authorization '{r.decision_id}' already sealed")
+            if existing.status in (SEALED, REVOKED) and existing.to_dict() != r.to_dict():
+                raise ValueError(f"authorization '{r.decision_id}' already {existing.status}")
         path.write_text(json.dumps(r.to_dict(), indent=2))
         if r.status == SEALED and r.receipt.get("integrity_hash") and not self.chain.has(r.decision_id):
             self.chain.append(r.decision_id, r.receipt["integrity_hash"])
@@ -255,14 +304,11 @@ class ReceiptStore:
         path.write_text(json.dumps(event, indent=2))
         return path
 
+    def events(self) -> list[dict]:
+        return [json.loads(path.read_text()) for path in sorted((self.root / "events").glob("*.json"))]
+
     def events_for(self, parent_receipt_id: str) -> list[dict]:
-        event_dir = self.root / "events"
-        if not event_dir.exists():
-            return []
-        return [
-            event for path in sorted(event_dir.glob("*.json"))
-            if (event := json.loads(path.read_text())).get("parent_receipt_id") == parent_receipt_id
-        ]
+        return [event for event in self.events() if event.get("parent_receipt_id") == parent_receipt_id]
 
 
 # ---------------------------------------------------------------- core verbs
@@ -331,6 +377,7 @@ def verify_action(
     r.request["requester_authority"] = rule.get("basis", "unspecified")
     r.check["authority_snapshot"] = authority_snapshot(bundle, req)
     r.check["authority_hash_at_check"] = authority_hash(bundle, req)
+    r.check["policy_adoption"] = policy_adoption(bundle)
     r.boundary = {
         "allowed_actions": rule.get("allowed_actions", []),
         "denied_actions": rule.get("denied_actions", []),
@@ -432,8 +479,13 @@ def approve(
     approver_role: str,
     scope: str | None = None,
     approval_ttl_seconds: int = 300,
+    resolves_hold: dict | None = None,
 ) -> Receipt:
-    """The human signs. Presence becomes authorship."""
+    """The human signs. Presence becomes authorship.
+
+    ``resolves_hold`` is the PreCommitCheckEvent this approver looked at. It settles that one
+    case. Nothing here can make a rule: a standing rule is a policy change, adopted by its owner.
+    """
     if r.status != NEEDS_HUMAN_REVIEW:
         raise ValueError(f"cannot approve receipt in status '{r.status}'")
     if r.check.get("missing"):
@@ -446,6 +498,11 @@ def approve(
         raise ValueError("cannot approve consumed authority; reconciliation and a new decision are required")
     if not r.request.get("action_hash"):
         raise ValueError("cannot approve without an action commitment")
+    if resolves_hold is not None:
+        if resolves_hold.get("event_type") != "PreCommitCheckEvent" or resolves_hold.get("result") != "hold":
+            raise ValueError("resolves_hold is not a hold")
+        if resolves_hold.get("action_hash") != r.request["action_hash"]:
+            raise ValueError("resolves_hold is about another action")
     approver_snapshot = approver_authority_snapshot(
         bundles.resolve(r.workflow), approver, approver_role
     )
@@ -469,9 +526,42 @@ def approve(
         "consumed_at": None,
         "consumed_by_execution_hash": None,
     }
+    if resolves_hold is not None:
+        r.authority["resolves_hold"] = {
+            "event_id": resolves_hold["event_id"],
+            "parent_receipt_id": resolves_hold["parent_receipt_id"],
+            "reasons": resolves_hold["reasons"],
+            "questions": [item["question"] for item in resolves_hold.get("open_decisions") or []],
+            "settles": "this_case_only",
+        }
     if not r.authority["separation_of_duties_ok"]:
         r.flag("SoD violation: approver is the requester")
     r.status = AUTHORIZED
+    return r
+
+
+def revoke_approval(
+    store: ReceiptStore, decision_id: str, bundles: BundleStore, revoked_by: str, role: str, reason: str
+) -> Receipt:
+    """Authorized -> Revoked, for this one unspent approval and for good.
+
+    Revoking a rule stops every approval under it, but only while the rule stays
+    revoked. This ends one approval; no later check, policy or observation revives it.
+    """
+    r = store.load(decision_id)
+    if r.status != AUTHORIZED or r.authority.get("consumed_at"):
+        raise ValueError(f"cannot revoke receipt in status '{r.status}'")
+    if approver_authority_snapshot(bundles.resolve(r.workflow), revoked_by, role) is None:
+        raise PermissionError(f"role '{role}' is not authorized to end approvals in this workflow")
+    if not reason:
+        raise ValueError("a revocation needs a reason")
+    ended = {"revoked_by": revoked_by, "revoked_role": role, "revoked_at": now_iso(), "reason": reason}
+    r.status = REVOKED
+    r.authority["revocation"] = ended
+    r.flag(f"approval revoked by {revoked_by}: {reason}")
+    store.save(r)
+    store.save_event({"event_id": f"RV-{uuid.uuid4().hex[:12]}", "event_type": "ApprovalRevokedEvent",
+                      "parent_receipt_id": decision_id, **ended})
     return r
 
 
@@ -589,20 +679,23 @@ def seal(
         r.flag("authority path changed between check and consequence - sealing refused, re-verification required")
         return r
 
+    rules_now = _exact_rules(bundle_now or {}, {
+        "actor": r.request.get("requester"),
+        "risk_class": r.risk_class,
+        "action": r.request.get("requested_action"),
+    })
+    rule_now = rules_now[0] if len(rules_now) == 1 else {}
+    r.check["policy_adoption_at_execution"] = policy_adoption(bundle_now)
+
     # Condition re-check at execution (optional, additive): if the workflow
     # binds conditions, they must still all hold or sealing is refused. Condition
     # drift between check and use is treated like TOCTOU.
     if bundle_now and bundle_now.get("conditions"):
-        rules_now = _exact_rules(bundle_now, {
-            "actor": r.request.get("requester"),
-            "risk_class": r.risk_class,
-            "action": r.request.get("requested_action"),
-        })
         cond_now = evaluate_conditions(
             bundle_now["conditions"],
             observations.observations_for(r.workflow, condition_refs(bundle_now["conditions"])) if observations else {},
             evaluated_at or now_iso(),
-            compensation=(rules_now[0].get("compensation") if len(rules_now) == 1 else None),
+            compensation=rule_now.get("compensation"),
             authority_hash=authority_now,
         )
         r.check["conditions_at_execution"] = cond_now
@@ -616,6 +709,12 @@ def seal(
             r.flag(f"condition not holding at execution ({cond_now['aggregate']}) - sealing refused, re-validation required")
             return r
 
+    concern = _adoption_concern(rule_now, r.check.get("policy_adoption"), r.check["policy_adoption_at_execution"])
+    if concern:
+        r.status = NEEDS_HUMAN_REVIEW
+        r.flag(f"{concern['reason']} - sealing refused, reconciliation required")
+        return r
+
     r.status = SEALED
     r.execution["outcome_state"] = "confirmed"
     r.execution["reconciliation_required"] = False
@@ -626,6 +725,190 @@ def seal(
     }
     r.receipt["integrity_hash"] = r.seal_hash()
     return r
+
+
+def pre_commit_check(
+    store: ReceiptStore,
+    decision_id: str,
+    bundles: BundleStore,
+    observations: ObservationsStore | None = None,
+    evaluated_at: str | None = None,
+) -> dict:
+    """PreCommitVerified: can this unspent authorization be relied on now?
+
+    Spends nothing and changes no receipt. Appends one PreCommitCheckEvent, so a
+    hold leaves a record and later checks can see it. ``usable`` is not permission
+    to skip the resource's own check: the world can still move before the commit.
+    """
+    evaluated_at = evaluated_at or now_iso()
+    r = store.load(decision_id)
+    reasons = []
+    # Ask seal() itself, on a copy that is thrown away: one gate, not two that drift apart.
+    trial = copy.deepcopy(r)
+    try:
+        seal(trial, {"canonical_action": r.request.get("canonical_action")}, bundles, observations, evaluated_at)
+        if trial.status != SEALED:
+            reasons.append(trial.findings[-1]["finding"])
+    except ValueError as exc:
+        reasons.append(str(exc))
+    current = trial.check.get("conditions_at_execution") if trial.execution != r.execution else None
+
+    rules = _exact_rules(bundles.resolve(r.workflow) or {}, {
+        "actor": r.request.get("requester"),
+        "risk_class": r.risk_class,
+        "action": r.request.get("requested_action"),
+    })
+    rule = rules[0] if len(rules) == 1 else {}
+    after_failure = rule.get("after_condition_failure")
+    bundle = bundles.resolve(r.workflow) or {}
+    adoption = policy_adoption(bundle)
+    concern = _adoption_concern(rule, r.check.get("policy_adoption"), adoption) or {}
+    if concern and not any(concern["reason"] in reason for reason in reasons):
+        reasons.append(concern["reason"])
+    recorded = _recorded_condition_results(store, r.workflow)
+    for cid, now in ((current or {}).get("conditions") or {}).items():
+        seen = _utc(now["last_validated_at"])
+        earlier = [then for result in recorded for then in result["conditions"].values()
+                   if then["source_ref"] == now["source_ref"]]
+        redated = [then for then in earlier if now.get("observation_id") is not None
+                   and then.get("observation_id") == now["observation_id"]
+                   and _utc(then["last_validated_at"]) != seen]
+        if redated:
+            reasons.append(
+                f"{cid}: observation {now['observation_id']} is on record as made at "
+                f"{redated[0]['last_validated_at']}, not {now['last_validated_at']}"
+            )
+        contrary = [
+            then for then in earlier if then["observed_value"] != now["observed_value"]
+            and seen and (then_at := _utc(then["last_validated_at"])) and then_at >= seen
+        ]
+        if contrary:
+            latest = max(contrary, key=lambda then: _utc(then["last_validated_at"]))
+            reasons.append(
+                f"{cid}: this observation ({now['last_validated_at']}) is not newer than one already on record "
+                f"that says {latest['observed_value']!r} ({latest['last_validated_at']})"
+            )
+    approved_at = _utc(r.authority.get("approved_at"))
+    failed_since = sorted({
+        cid for result in recorded if result.get("holds") is False
+        for cid, then in result["conditions"].items()
+        # An alert happened even if the reading that showed it had gone stale when we looked.
+        if _contradicts(then) and approved_at and (seen := _utc(then["last_validated_at"])) and seen >= approved_at
+    })
+    # What a cleared alert means is a question only once it has cleared, and only for an approval still in use.
+    in_use = r.status == AUTHORIZED and not r.authority.get("consumed_at")
+    cleared = [cid for cid in failed_since if in_use
+               and not _contradicts(((current or {}).get("conditions") or {}).get(cid) or {})]
+    if cleared and after_failure != "recheck":
+        reasons.append(
+            f"{', '.join(cleared)} failed after this approval: " + (
+                "policy requires a new approval" if after_failure == "reapproval"
+                else "policy does not say whether an unspent approval survives that"
+            )
+        )
+    reasons += [f"this same action was already {'done' if other.status == SEALED else 'attempted'} "
+                f"under another approval ({other.decision_id})" for other in store.all()
+                if other.decision_id != decision_id and other.execution.get("execution_attempted")
+                and other.request.get("action_hash") == r.request.get("action_hash")]
+    not_on_record, unmentioned = _unseen_holds(store, r)
+    if not_on_record:
+        reasons.append(f"this approval names a hold that is not on record as described ({not_on_record})")
+    reasons += [f"an earlier approval of this same action was held ({event_id}), "
+                "and this approval does not say its approver saw that" for event_id in unmentioned]
+    # A question the policy leaves open is named, with who may settle this case and who may change the rule.
+    silent = [("after_condition_failure", cleared)] if (
+        cleared and after_failure not in ("recheck", "reapproval")) else []
+    if in_use and concern.get("question"):
+        silent.append((concern["question"], []))
+    event = {
+        "event_id": f"PC-{uuid.uuid4().hex[:12]}",
+        "event_type": "PreCommitCheckEvent",
+        "parent_receipt_id": decision_id,
+        "workflow": r.workflow,
+        "action_hash": r.request.get("action_hash"),
+        "checked_at": now_iso(),
+        "evaluated_at": evaluated_at,
+        "result": "hold" if reasons else "usable",
+        "reasons": reasons,
+        # Three separate things: the policy, the original approval and this check.
+        "policy": {"basis": r.request.get("requester_authority"), "after_condition_failure": after_failure,
+                   "adoption": adoption},
+        "approval": {key: r.authority.get(key) for key in ("approver", "approval_method", "approved_at")},
+        "failed_since_approval": failed_since,
+        "needs_new_approval": bool(cleared and after_failure != "recheck") or bool(
+            in_use and concern.get("needs_new_approval")),
+        # Whoever approves next can name this hold and has then seen these too.
+        "unmentioned_holds": unmentioned,
+        "open_decisions": [{
+            "question": question, "conditions": conditions,
+            "case_roles": sorted((bundle.get("human_gate") or {}).get("allowed_roles") or []),
+            # Who adopted the rule is history. Who may change it today is known only if the policy says so.
+            "rule_adopted_by": adoption["adopted_by"],
+            "rule_owner": (bundle or {}).get("policy_owner"),
+        } for question, conditions in silent],
+        "conditions": current,
+    }
+    store.save_event(event)
+    return event
+
+
+def _contradicts(detail: dict) -> bool:
+    """The source gave a value, and it is not the one the policy expects."""
+    return detail.get("observed_value") is not None and detail["observed_value"] != detail.get("expected_value")
+
+
+def answered_holds(store: ReceiptStore, r: Receipt, events: dict[str, dict]) -> list[dict] | None:
+    """The recorded holds this approver has seen, or None if the one named is not on record as described.
+
+    That is the hold the approval names, the unmentioned ones it lists, and what the held approval had
+    itself answered. ``events`` maps the id of each PreCommitCheckEvent to the event.
+    """
+    answered, seen, answer, asking = [], {r.decision_id}, r.authority.get("resolves_hold"), r
+    while answer:
+        held = events.get(answer["event_id"])
+        if (held is None or held["reasons"] != answer["reasons"] or held["parent_receipt_id"] != answer["parent_receipt_id"]
+                or held["action_hash"] != asking.request.get("action_hash")):
+            return answered if answered else None  # a false reference further back is not this approver's
+        answered += [held, *(events[key] for key in held.get("unmentioned_holds") or [] if key in events)]
+        if held["parent_receipt_id"] in seen:
+            break
+        seen.add(held["parent_receipt_id"])
+        asking = store.load(held["parent_receipt_id"])
+        answer = asking.authority.get("resolves_hold")
+    return answered
+
+
+def covers(answered: list[dict], hold: dict) -> bool:
+    """Seeing a hold includes what was held before it on the same approval, and nothing that came later."""
+    return any(item["parent_receipt_id"] == hold["parent_receipt_id"]
+               and _utc(item["checked_at"]) >= _utc(hold["checked_at"]) for item in answered)
+
+
+def _unseen_holds(store: ReceiptStore, r: Receipt) -> tuple[str | None, list[str]]:
+    """The hold this approval wrongly names, and the holds on the same action it doesn't mention."""
+    events = {event["event_id"]: event for event in store.events() if event.get("event_type") == "PreCommitCheckEvent"}
+    answered = answered_holds(store, r, events)
+    if answered is None:
+        return r.authority["resolves_hold"]["event_id"], []
+    approved_at = _utc(r.authority.get("approved_at"))
+    latest = {}
+    for event in sorted(events.values(), key=lambda item: item["checked_at"]):
+        if (event.get("needs_new_approval") and event.get("action_hash") == r.request.get("action_hash")
+                and event["parent_receipt_id"] != r.decision_id and approved_at
+                and _utc(event["checked_at"]) <= approved_at and not covers(answered, event)):
+            latest[event["parent_receipt_id"]] = event["event_id"]
+    return None, list(latest.values())
+
+
+def _recorded_condition_results(store: ReceiptStore, workflow: str) -> list[dict]:
+    """Every condition result this store already holds for a workflow."""
+    results = []
+    for receipt in store.all():
+        if receipt.workflow == workflow:
+            results += [receipt.check.get("conditions"), receipt.check.get("conditions_at_execution")]
+            results += [event.get("conditions") for event in store.events_for(receipt.decision_id)
+                        if event.get("event_type") == "PreCommitCheckEvent"]
+    return [result for result in results if result]
 
 
 def watch(store: ReceiptStore, bundles: BundleStore) -> list[Receipt]:
@@ -671,12 +954,21 @@ def watch(store: ReceiptStore, bundles: BundleStore) -> list[Receipt]:
         changed_dependencies = previous_dependencies ^ current_dependencies
         if authority_path_drift and not changed_dependencies:
             changed_dependencies = previous_dependencies & current_dependencies
-        if not evidence_drift and not authority_drift and not authority_path_drift:
+        # Only a rule that requires its adoption record rests on it after the seal.
+        rests_on_adoption = (r.check.get("authority_snapshot") or {}).get("requires_adoption_record")
+        sealed_with = r.check.get("policy_adoption_at_execution") or r.check.get("policy_adoption") or {}
+        adoption_digests = {
+            "previous_adoption_digest": (sealed_with.get("record") or {}).get("digest"),
+            "current_adoption_digest": (policy_adoption(bundles.resolve(r.workflow))["record"] or {}).get("digest"),
+        } if rests_on_adoption else {}
+        adoption_drift = len(set(adoption_digests.values())) > 1
+        if not evidence_drift and not authority_drift and not authority_path_drift and not adoption_drift:
             continue
         if any(
             event.get("current_context_hash") == current_hash
             and event.get("current_authority_hash") == authority_now
             and event.get("current_authority_path_hash") == current_path_hash
+            and event.get("current_adoption_digest") == adoption_digests.get("current_adoption_digest")
             for event in store.events_for(r.decision_id)
         ):
             continue
@@ -697,6 +989,7 @@ def watch(store: ReceiptStore, bundles: BundleStore) -> list[Receipt]:
                 ("evidence", evidence_drift),
                 ("authority", authority_drift),
                 ("authority_path", authority_path_drift),
+                ("policy_adoption", adoption_drift),
             ) if changed
         ]
         drift_label = "+".join(drift_types)
@@ -717,6 +1010,7 @@ def watch(store: ReceiptStore, bundles: BundleStore) -> list[Receipt]:
             "current_authority_path_hash": current_path_hash,
             "changed_dependencies": sorted(changed_dependencies) if authority_path_drift else [],
             "drift_types": drift_types,
+            **adoption_digests,
         }
         store.save_event(event)
         store.save(child)
@@ -731,9 +1025,15 @@ def _already_paused(store: ReceiptStore, parent_id: str, current: dict) -> bool:
             continue
         prior = child.check.get("conditions") or {}
         if prior.get("definition_hash") == current.get("definition_hash") \
-           and prior.get("conditions") == current.get("conditions"):
+           and _observed(prior) == _observed(current):
             return True
     return False
+
+
+def _observed(result: dict) -> dict:
+    """What was observed, without when it was fetched: fetching again is not news."""
+    return {cid: {key: value for key, value in detail.items() if key != "retrieved_at"}
+            for cid, detail in (result.get("conditions") or {}).items()}
 
 
 def late_finding(parent: Receipt, current: dict, evaluated_at: str) -> dict:

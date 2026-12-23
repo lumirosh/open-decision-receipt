@@ -4,7 +4,9 @@ Usage:
     python -m dam_verify.cli validate <your-receipt.yaml>
     python -m dam_verify.cli verify   examples/verify-action-deploy.json
     python -m dam_verify.cli approve  <decision_id> --approver operator --approver-role change_authority
+    python -m dam_verify.cli pre-commit <decision_id>            (ask before acting; exit 1 means hold)
     python -m dam_verify.cli seal     <decision_id> --result success
+    python -m dam_verify.cli open-decisions                      (what the policies leave open)
     python -m dam_verify.cli replay   <decision_id>
     python -m dam_verify.cli grammar  <decision_id>
     python -m dam_verify.cli chain
@@ -22,8 +24,9 @@ from pathlib import Path
 import yaml
 from jsonschema import Draft202012Validator
 
-from .engine import BundleStore, ReceiptStore, verify_action, approve, seal, watch
+from .engine import BundleStore, ReceiptStore, verify_action, approve, pre_commit_check, seal, watch
 from .okf import promote_receipt_bundle
+from .open_decisions import open_decisions
 
 PROJECT = Path(__file__).resolve().parent.parent
 _RESOURCE_ROOT = Path(__file__).resolve().parent / "_resources"
@@ -71,7 +74,9 @@ def main(argv=None):
 
     vl = sub.add_parser("validate"); vl.add_argument("receipt_file")
     v = sub.add_parser("verify");  v.add_argument("action_file")
-    a = sub.add_parser("approve"); a.add_argument("decision_id"); a.add_argument("--approver", required=True); a.add_argument("--approver-role", required=True)
+    a = sub.add_parser("approve"); a.add_argument("decision_id"); a.add_argument("--approver", required=True); a.add_argument("--approver-role", required=True); a.add_argument("--resolves-hold", metavar="EVENT_ID")
+    pc = sub.add_parser("pre-commit"); pc.add_argument("decision_id")
+    sub.add_parser("open-decisions")
     s = sub.add_parser("seal");    s.add_argument("decision_id"); s.add_argument("--result", default="success")
     sub.add_parser("watch")
     sh = sub.add_parser("show");   sh.add_argument("decision_id")
@@ -93,9 +98,17 @@ def main(argv=None):
         _print(r)
     elif args.cmd == "approve":
         r = receipts.load(args.decision_id)
-        r = approve(r, approver=args.approver, bundles=bundles, approver_role=args.approver_role)
+        hold = next((event for event in receipts.events() if event["event_id"] == args.resolves_hold), {}) \
+            if args.resolves_hold else None
+        r = approve(r, approver=args.approver, bundles=bundles, approver_role=args.approver_role, resolves_hold=hold)
         receipts.save(r)
         _print(r)
+    elif args.cmd == "pre-commit":
+        answer = pre_commit_check(receipts, args.decision_id, bundles)
+        print(json.dumps(answer, indent=2))
+        return 0 if answer["result"] == "usable" else 1
+    elif args.cmd == "open-decisions":
+        print(json.dumps(open_decisions(receipts), indent=2))
     elif args.cmd == "seal":
         r = receipts.load(args.decision_id)
         r = seal(r, {"executed_by": "workflow", "execution_result": args.result, "canonical_action": r.request["canonical_action"]}, bundles)
