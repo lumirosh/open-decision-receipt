@@ -1,6 +1,7 @@
 """Shared governed boundary used by the optional Google ADK examples."""
 from __future__ import annotations
 
+import copy
 import json
 import re
 import secrets
@@ -9,9 +10,11 @@ from typing import Any
 
 import yaml
 
-from dam_verify.engine import BundleStore, ReceiptStore, approve, canonical_action, seal, verify_action
+from dam_verify.engine import (
+    BundleStore, ReceiptStore, approve, canonical_action, pre_commit_check, seal, verify_action,
+)
 from dam_verify.okf import promote_receipt_bundle
-from dam_verify.receipt import DENIED, ESCALATED, NEEDS_HUMAN_REVIEW, now_iso
+from dam_verify.receipt import AUTHORIZED, DENIED, ESCALATED, NEEDS_HUMAN_REVIEW, Receipt, now_iso
 
 
 DECISION_ID_PATTERN = re.compile(r"DR-\d{4}-\d{2}-\d{2}-[0-9a-f]{6}")
@@ -118,6 +121,7 @@ def decide_action(
         path = store.save(receipt)
         return {"decision_id": decision_id, "status": receipt.status, "receipt_path": str(path.resolve()), "external_action_performed": False}
 
+    waiting = copy.deepcopy(receipt)
     receipt = approve(
         receipt,
         approver=approver,
@@ -126,6 +130,42 @@ def decide_action(
         scope=receipt.decision_type,
     )
     receipt.authority.update(authority | {"reviewer_decision": "approved"})
+    store.save(receipt)
+    try:
+        return _ask_then_act(receipt, store, case_pack, actions_dir, okf_bundles_dir)
+    except OSError:
+        # The local write did not complete: back to the reviewer, as if this approval had not been given.
+        waiting.flag("the approved local action did not complete")
+        store.save(waiting)
+        raise
+
+
+def resume_action(
+    *, decision_id: str, case_pack: str | Path, receipts_dir: str | Path,
+    actions_dir: str | Path, okf_bundles_dir: str | Path,
+) -> dict:
+    """Carry on with an approval that was held, if it is usable now. This gives no new approval."""
+    if DECISION_ID_PATTERN.fullmatch(decision_id) is None:
+        raise ValueError("invalid decision_id")
+    store = ReceiptStore(Path(receipts_dir))
+    receipt = store.load(decision_id)
+    if receipt.status != AUTHORIZED or receipt.workflow != _load_pack(case_pack).get("workflow"):
+        raise ValueError(f"no unspent approval to resume: {receipt.status}")
+    return _ask_then_act(receipt, store, case_pack, actions_dir, okf_bundles_dir)
+
+
+def _ask_then_act(
+    receipt: Receipt, store: ReceiptStore, case_pack: str | Path, actions_dir: str | Path, okf_bundles_dir: str | Path,
+) -> dict:
+    # Ask by id, from the store, before anything happens. seal() runs after the act and cannot prevent it.
+    decision_id = receipt.decision_id
+    path = store.root / f"{decision_id}.json"
+    answer = pre_commit_check(store, decision_id, CasePackStore(case_pack))
+    if answer["result"] != "usable":
+        return {
+            "decision_id": decision_id, "status": receipt.status, "held": True, "hold_reasons": answer["reasons"],
+            "hold_event_id": answer["event_id"], "receipt_path": str(path.resolve()), "external_action_performed": False,
+        }
     actions = Path(actions_dir)
     actions.mkdir(parents=True, exist_ok=True)
     artifact_path = actions / f"{decision_id}.json"

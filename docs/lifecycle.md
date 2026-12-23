@@ -58,6 +58,51 @@ These terms may appear in implementations without defining another canonical lif
 - `Verified` is a verdict produced by `Reconciled`.
 - `Watch` is a post-seal monitoring operation, not a lifecycle state.
 
+## Before the commit: is this approval still usable?
+
+`seal()` consumes an authorization, so it cannot be used to ask the question. `pre_commit_check()` is the reference step for `PreCommitVerified`. It puts an unspent authorization through the same gate as `seal()`, on a copy, then adds what the receipt store already knows about the same workflow and source. It spends nothing, changes no receipt and appends one `PreCommitCheckEvent`, so a hold leaves a record.
+
+- **An older reading cannot overrule a newer one.** If the store holds a contrary observation from the same source that is as recent or more recent, the answer is `hold`. A source that froze before an alert would otherwise look clean.
+- **A condition that failed and recovered is a policy question.** The authority rule states `after_condition_failure: recheck` (a passing fresh check is enough) or `reapproval` (a new approval is needed). If the rule says neither, the answer is `hold`. The choice is part of the authority hash.
+- **The same observation cannot change its date.** If observations carry an `observation_id`, one already on record with a different `last_validated_at` gives `hold`. Without an identifier, a caller that writes the fetch time as the observation time still makes an old reading look fresh.
+- **One action, one act.** If another approval of the same action was already used, the answer is `hold`, whether the act was sealed or its outcome is still unclear. A real second payment is another obligation and has its own identifier. Two checks at the same moment can still both pass, so the resource must refuse the second commit itself.
+- **Three things stay apart in the event:** the policy, the original approval, and this check. The check is not a new approval.
+
+#### When the policy is silent
+
+A policy can leave a question open: may an unspent approval survive an alert that opened and closed? Does an adoption record count if it arrived after the approval? In those cases the answer is `hold`, and the event names the question under `open_decisions`, with the roles that may settle this case (`case_roles`), whoever is recorded as having adopted the policy (`rule_adopted_by`) and whoever may change it today (`rule_owner`). The second does not imply the third: people sign a policy and leave. `rule_owner` comes only from a `policy_owner` stated in the bundle, and is null otherwise. A detail the policy happens to omit is not a hold. The question arises only when something the approval rested on has failed or changed.
+
+For a condition, that means it failed after the approval and has recovered since. While the alert is open the answer is a plain `hold`, with nothing to settle yet. An alert counts even if the reading that showed it had expired by the time it was checked. An approval that is spent or revoked raises no question, because nothing is left to decide.
+
+- **A new approval settles one case.** When a hold needs a new approval (`needs_new_approval`), the next approval of the same action must name it: `approve(..., resolves_hold=event)`. Without that, `pre_commit_check()` holds again, because nothing shows that the approver knew. The receipt keeps the reference in `authority.resolves_hold`. Name the last hold: it answers for the earlier holds on the same approval, and not for a later one. If other approvals of the same action were held too, the next hold lists them under `unmentioned_holds`, and whoever names that hold has answered them all. "The same action" means the same `action_hash`, so give every obligation its own identifier in the action's parameters.
+- **No approval makes a rule.** `resolves_hold.settles` is always `this_case_only`. A standing answer is a change to the policy, which changes the authority hash. A rule that says `requires_adoption_record: true` also holds until a record of its adoption is available. Approvals from before the change do not inherit it.
+- **Repetition is a reason to review the policy.** `open_decisions(store)` lists each open question with the number of cases held, the roles that settled them and the cases still open. A case counts as settled by the same test that `pre_commit_check()` makes. An approval that was revoked, or that names a hold which is not on record, settles nothing. The list counts cases and roles, not names, and it grants nothing.
+
+A failure is known only if some check recorded it. `source_ref` is the identity of what was observed: if one source answers about many payees, give each its own reference. `usable` is not enforcement, because the world can still move before the commit. The resource must check again as it commits, and `seal()` itself does not consult earlier observations.
+
+### Which observation, and who adopted the policy
+
+An observation may carry `observation_id`, `observation_digest` and `retrieved_at`. The record keeps them next to `last_validated_at` (when the source made the observation) and `evaluated_at` (when it was checked). Only `last_validated_at` counts for age. A source may also end its own answer with `expires_at`, like the `exp` of a signed status list. From that moment the condition is `stale`, even if `max_age_seconds` would allow longer; a later `expires_at` never stretches `max_age_seconds`. An `expires_at` that cannot be read makes the condition `unknown`.
+
+A bundle may state `adoption`: `adopted_by`, `effective_at` and a `record` with `ref` and `digest`. Every new receipt carries `check.policy_adoption`, which says `record_available` or `record_unavailable`. The record is referenced, not verified. A missing record leaves the adoption unverified; it does not show that the policy was never adopted, and it does not undo an approval, so it is not part of the authority hash. A rule that needs the record before use says `requires_adoption_record: true`. For such a rule:
+
+| When | What happens |
+|---|---|
+| Record missing before the act | `pre_commit_check()` holds. The approval stays unspent |
+| Same digest, different `ref` | Nothing. Only the address moved |
+| Different digest from the one on file at approval | Hold for a new approval. A person says whether the basis changed or only the file |
+| No record at approval, one available now | `late_adoption_record: accept` or `reapproval` decides. If the rule says neither, hold and name the question |
+| Missing or different at `seal()` | `needs_human_review`, not `sealed`. `seal()` runs after the act, so this is a finding, not prevention |
+| Missing or different after the seal | `watch` opens one linked review with drift type `policy_adoption`. The sealed receipt does not change |
+
+Every sealed receipt also carries `check.policy_adoption_at_execution`, so the two states can be compared. Where the record is optional, its absence is noted and stops nothing.
+
+A path that acts must ask `pre_commit_check()` first, by decision id. An approval held in memory does not know that it was revoked. The Google ADK example asks before it writes its artifact, and the command line has `pre-commit`. The authority-continuity adapter and the payment-run demo have gates of their own, which do not check adoption records.
+
+### Ending one approval
+
+`revoke_approval()` moves one unspent approval from `Authorized` to `Revoked`. Only a role that may approve in that workflow can do it. The original approval stays readable, and no later check, policy or observation revives it. Setting `revoked: true` on a rule is different: it stops every approval under the rule, but only while it is set. Restoring the same rule restores them.
+
 ## Post-seal drift
 
 A sealed receipt is immutable. `watch` evaluates its referenced evidence and authority basis over time. A dispute, material drift, new evidence, defect, or remediation need creates an append-only `ReopenEvent` that references the sealed parent receipt. Re-evaluation or re-execution occurs in a linked `ChildLifecycle` with a `parent_receipt_id`; it does not mutate the sealed receipt.

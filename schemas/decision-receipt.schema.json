@@ -248,6 +248,23 @@
             "type": "string"
           }
         },
+        "policy_adoption": {
+          "type": "object",
+          "description": "Who adopted the policy, and whether a record of that is available. Referenced, not verified.",
+          "additionalProperties": false,
+          "required": ["policy_version", "adopted_by", "effective_at", "record", "status"],
+          "properties": {
+            "policy_version": {},
+            "adopted_by": {"type": ["string", "null"]},
+            "effective_at": {"type": ["string", "null"]},
+            "record": {"type": ["object", "null"]},
+            "status": {"enum": ["record_available", "record_unavailable"]}
+          }
+        },
+        "policy_adoption_at_execution": {
+          "description": "The same question, asked again at seal(). Compare with policy_adoption, which is what the approval could see.",
+          "$ref": "#/properties/check/properties/policy_adoption"
+        },
         "late_finding": {
           "type": "object",
           "description": "Post-seal condition finding placed relative to the parent's execution.",
@@ -298,7 +315,11 @@
                   "expected": {},
                   "last_validated_at": {"type": ["string", "null"], "format": "date-time"},
                   "max_age_seconds": {"type": ["integer", "null"], "minimum": 0},
-                  "effective_at": {"type": "string", "format": "date-time", "description": "Optional source-asserted time from which the observed value applies; distinct from last_validated_at."}
+                  "effective_at": {"type": "string", "format": "date-time", "description": "Optional source-asserted time from which the observed value applies; distinct from last_validated_at."},
+                  "observation_id": {"type": "string", "minLength": 1, "description": "Optional identifier of the observation at its source."},
+                  "observation_digest": {"type": "string", "minLength": 1, "description": "Optional digest of the observation as received."},
+                  "retrieved_at": {"type": "string", "format": "date-time", "description": "Optional time this observation was fetched. Fetching it again does not make it newer."},
+                  "expires_at": {"type": "string", "description": "Optional end the source itself puts on this answer, such as the exp of a signed status list. At or after it the state is stale, whatever max_age_seconds allows. Kept as received: a value that is not a date-time with an offset makes the state unknown."}
                 }
               }
             },
@@ -465,6 +486,19 @@
             "string",
             "null"
           ]
+        },
+        "resolves_hold": {
+          "type": "object",
+          "description": "The recorded hold this approver looked at. It settles one case and never makes a rule.",
+          "additionalProperties": false,
+          "required": ["event_id", "parent_receipt_id", "reasons", "questions", "settles"],
+          "properties": {
+            "event_id": {"type": "string", "minLength": 1},
+            "parent_receipt_id": {"type": "string", "minLength": 1},
+            "reasons": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+            "questions": {"type": "array", "items": {"enum": ["after_condition_failure", "late_adoption_record"]}},
+            "settles": {"const": "this_case_only"}
+          }
         },
         "resolved_path": {
           "type": "object",

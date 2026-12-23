@@ -40,6 +40,13 @@ check:                                 # TIME OF CHECK
   context_hash_at_check: hash          # fingerprint of the checked state
   authority_snapshot: object | null    # exact bounded rule state relied on
   authority_hash_at_check: hash | null # commitment to that authority state
+  policy_adoption:                     # who adopted the policy, as the approval could see it; referenced, not verified
+    policy_version: integer | string
+    adopted_by: string | null
+    effective_at: timestamp | null
+    record: object | null                # its ref and digest
+    status: record_available | record_unavailable
+  policy_adoption_at_execution: object # the same question, asked again at seal
   assumptions: [strings]
   dissenting_signals: [strings]        # anything that argued against the action
 
@@ -71,6 +78,12 @@ authority:
   authorization_use: single_use
   consumed_at: timestamp | null
   consumed_by_execution_hash: hash | null
+  resolves_hold:                       # optional: the recorded hold this approver looked at
+    event_id: string
+    parent_receipt_id: string
+    reasons: [strings]
+    questions: [after_condition_failure | late_adoption_record]
+    settles: this_case_only            # an approval never makes a rule
   resolved_path:                       # deterministic authority path used for this action
     resolver_version: "1"
     bundle: string
