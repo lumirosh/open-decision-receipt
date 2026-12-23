@@ -50,6 +50,8 @@ That is why the schema records dissenting signals, separation of duties, approva
 
 `seal()` consumes authority in the returned receipt as soon as execution is attempted, and the shipped CLI and adapters persist that result. The library call and persistence step are not one atomic store transaction. A custom host that discards a failed `seal()` result and reloads the earlier authorized receipt can lose the consumption record. Library integrations must persist every seal result; a future store-level transaction is required before claiming atomic one-shot enforcement across arbitrary hosts.
 
+`pre_commit_check()` doesn't change that. It holds a second approval for an action that is already on record as done or attempted, but two checks at the same moment can both answer `usable` before either act is recorded. The resource has to refuse the second commit.
+
 ## Optional resource-side continuity example
 
 The [SQLite continuity reference](../integrations/authority_continuity/README.md) checks and consumes a grant in the same transaction as its own synthetic effect. That property belongs to the example resource, not to `seal()`, receipt persistence, or an arbitrary external provider. Its recovery hold prevents its current recovery owner from paying; observation does not authorize resend.

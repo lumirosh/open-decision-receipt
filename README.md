@@ -48,6 +48,26 @@ python -m pytest -q
 
 The matrix covers valid payments, changed bank details, fraud alerts, out-of-role actions, revoked approvers, unavailable feeds, stale checks, excess credential privileges, feed trust (frozen, silenced and false-alarm sources), and blast radius. Scenario details are in the [worked case](./docs/case-study-ap-payment-run.md). Its 300-second credential cache and witness independence are assumptions, not measured IAM latency or verified source independence. The cap is a synthetic, single-run gate rule, not an ODR engine guarantee.
 
+## The alert cleared. Does the approval still count?
+
+Most policies don't say. Someone decides it, payment by payment, and nobody sees that a decision is missing.
+
+```bash
+python scripts/missing-decision-demo.py
+```
+
+```text
+09:00  The controller approves invoice 7. No open alert.  ->  APPROVED
+09:20  An alert opened at 09:15. The agent asks before paying.  ->  HOLD
+09:45  The alert has cleared. The agent asks again.  ->  HOLD
+09:50  Someone approves again without mentioning the hold.  ->  HOLD
+09:55  The controller looks at the hold and approves this payment again.  ->  USABLE
+09:57  The agent pays.  ->  SEALED
+10:05  A second approval for the same invoice.  ->  HOLD
+```
+
+`pre_commit_check()` asks whether an unspent approval can still be used, without spending it. When the policy is silent it holds, and names the missing decision, the roles that may settle this case and the owner of the rule. `open_decisions()` counts how often that happens. Forty approvals settle forty cases. They don't make a rule. [How it works](./docs/case-study-missing-decision.md).
+
 ## What the receipt preserves
 
 - **Authority:** the asserted approver or policy rule, scope, role, and validity window.
@@ -63,7 +83,7 @@ See the complete [lifecycle](./docs/lifecycle.md), [receipt example](./examples/
 
 1. Supply trusted policy, evidence, and authenticated actor information.
 2. Verify the proposed action and obtain scoped approval where required.
-3. Recheck at the runtime boundary, execute only if permitted, and persist the execution and seal result, including failures.
+3. Recheck at the runtime boundary with `pre_commit_check()`, execute only if permitted, and persist the execution and seal result, including failures.
 4. Watch the referenced basis and require a new lifecycle when it changes.
 
 ODR supplies the record and reference checks. Your integration owns authentication, permission enforcement, action execution, and independent outcome observation. The reference library does not provide atomic, cross-process one-shot enforcement; see [persistence limitations](./docs/limitations.md#failed-seal-consumption-depends-on-persistence).
