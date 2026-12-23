@@ -28,7 +28,7 @@ The first verdict should be `needs_human_review` because this is a high-risk dep
 
 Copy the `decision_id` from the verify output and set it below.
 
-## Approve and seal
+## Approve, ask, seal
 
 The approver and role are recorded and matched against the bundle's role assignment. This check does not authenticate the person using that name or prove they are the assigned person. `separation_of_duties_ok` is a recorded comparison with the requester; it is not a policy-enforced approval rule unless your integration checks it.
 
@@ -39,8 +39,13 @@ dam-verify --receipts-dir "$RECEIPTS_DIR" \
   approve "$DECISION_ID" --approver operator --approver-role change_authority
 
 dam-verify --receipts-dir "$RECEIPTS_DIR" \
+  pre-commit "$DECISION_ID"
+
+dam-verify --receipts-dir "$RECEIPTS_DIR" \
   seal "$DECISION_ID"
 ```
+
+`pre-commit` asks whether the approval can still be used. It spends nothing, records the question and exits with 1 when the answer is `hold`. If a hold needs a new approval, name it: `approve ... --resolves-hold EVENT_ID`. `dam-verify open-decisions` lists what the policies leave open.
 
 ## Replay the receipt
 
