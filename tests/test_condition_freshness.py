@@ -1,4 +1,4 @@
-"""Theresa per-condition evidence freshness scenario - TDD spec.
+"""Per-condition evidence freshness scenario - TDD spec.
 
 Separates immutable, authority-bound condition definitions (operator eq,
 expected_value, optional max_age_seconds) from mutable observation snapshots.
@@ -207,7 +207,7 @@ def test_aggregate_holding_when_all_hold():
 
 def test_compensation_refused_without_bound_k_of_n_rule():
     rule = {"compensation": None}
-    req = {"compensation": {"k_of_n": {"k": 1, "n": 2}, "approved_by": "theresa"}}
+    req = {"compensation": {"k_of_n": {"k": 1, "n": 2}, "approved_by": "change_owner"}}
     assert compensation_refused(req.get("compensation"), rule) is True
 
 
@@ -342,7 +342,7 @@ def test_revalidate_stays_paused_while_conditions_fail(bundle_store, receipt_sto
 
 def test_unapproved_compensation_refused(bundle_store, receipt_store, tmp_path):
     req = _request()
-    req["compensation"] = {"k_of_n": {"k": 1, "n": 2}, "approved_by": "theresa"}
+    req["compensation"] = {"k_of_n": {"k": 1, "n": 2}, "approved_by": "change_owner"}
     obs = _write_observations(tmp_path, "conditioned_containment", _holding_obs())
     receipt = verify_action(req, bundle_store, observations=obs)
     assert receipt.status == DENIED

@@ -1,4 +1,4 @@
-"""Fail-closed contract tests for Theresa's condition semantics."""
+"""Fail-closed contract tests for condition semantics."""
 import copy
 from pathlib import Path
 

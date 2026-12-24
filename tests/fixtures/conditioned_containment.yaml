@@ -1,4 +1,4 @@
-# Theresa per-condition evidence freshness authority bundle.
+# Per-condition evidence freshness authority bundle.
 # Condition definitions are immutable and authority-bound. Observation
 # snapshots are separate and mutable (see ObservationsStore). Default
 # conjunction: every condition must hold for the aggregate to hold.
@@ -10,7 +10,7 @@ authority_rules:
     allowed_actions: [isolate_host]
     denied_actions: [delete_data, delete_logs]
     requires_human: false
-    basis: "runbook://theresa-conditioned-containment#v1"
+    basis: "runbook://conditioned-containment#v1"
     required_evidence: [threat_intel_indicator, asset_criticality]
 conditions:
   - name: threat_indicator_active
