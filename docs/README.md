@@ -7,6 +7,7 @@ Start with one payment. Then follow the authority, evidence, and execution behin
 - [AI agent payment run](./case-study-ap-payment-run.md): three roles share one credential; a fraud alert changes the basis for an approved run; a gate holds the next invoice. Includes the runnable payment scenario, reconciliation, acceptance suite, and explicit synthetic boundaries.
 - [The decision nobody made](./case-study-missing-decision.md): an alert opens and clears after the approval, and the policy doesn't say what that means. Runs in seconds.
 - [CLI quickstart](./quickstart.md): verify, approve, seal, replay, and reopen one decision step by step.
+- [Decision Receipts](./decision-receipts.md): the paper. What my own engine got wrong, one invoice from yes to receipt, and ten rules.
 
 ## Build or integrate
 

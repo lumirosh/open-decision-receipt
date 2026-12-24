@@ -92,7 +92,7 @@ ODR supplies the record and reference checks. Your integration owns authenticati
 
 - **Build:** [CLI quickstart](./docs/quickstart.md), [optional SQLite authority-continuity reference](./integrations/authority_continuity/README.md), [optional Google ADK workflows](./integrations/google_adk/README.md), [MCP bridge](./docs/mcp-verified-action-bridge.md).
 - **Review:** [architecture](./docs/architecture.md), [conformance levels](./docs/mappings/conformance.md), [limitations](./docs/limitations.md).
-- **Explore:** [all documentation, worked cases, mappings, and research](./docs/README.md).
+- **Explore:** [Decision Receipts, the paper](./docs/decision-receipts.md), [all documentation, worked cases, mappings, and research](./docs/README.md).
 
 Schema validation is not a governed workflow: L1 checks documentation, L2 records binding, and L3 requires lifecycle behavior. The mappings are implementation aids, not compliance certification.
 
