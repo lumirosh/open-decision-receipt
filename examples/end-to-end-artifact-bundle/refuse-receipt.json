@@ -13,14 +13,21 @@
   },
   "check": {
     "authority_hash_at_check": null,
-    "authority_snapshot": null
+    "authority_snapshot": null,
+    "policy_adoption": {
+      "adopted_by": null,
+      "effective_at": null,
+      "policy_version": 3,
+      "record": null,
+      "status": "record_unavailable"
+    }
   },
-  "decision_id": "DR-2026-08-16-966799",
+  "decision_id": "DR-2026-12-24-501684",
   "decision_type": "bypass_gate",
   "execution": {},
   "findings": [
     {
-      "at": "2026-08-16T14:26:33+00:00",
+      "at": "2026-12-24T10:40:47+00:00",
       "finding": "action 'bypass_gate' outside allowed set ['deploy_certified_workflow']"
     }
   ],
@@ -43,7 +50,7 @@
       "path": "A"
     },
     "requested_action": "bypass_gate",
-    "requested_at": "2026-08-16T14:26:33+00:00",
+    "requested_at": "2026-12-24T10:40:47+00:00",
     "requester": "release_workflow",
     "requester_authority": "runbook://cert-gated-deployment#v3"
   },
