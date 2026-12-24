@@ -9,10 +9,10 @@ An access token goes forward and asks for permission. A decision receipt comes b
 ## Approved: deploy. Executed: delete. Sealed.
 
 ```text
-approved    deploy the certified workflow
-executed    DELETE production database
-answer      timeout, none received
-receipt     sealed
+approved  deploy certified workflow
+executed  DELETE production database
+answer    timeout, none received
+receipt   sealed
 ```
 
 That is my own engine.
@@ -85,13 +85,13 @@ The test is short. If the recipient, the amount, the text, the target or the pri
 Back to invoice 7. This runs on your machine, in a few seconds, with nothing real behind it.
 
 ```text
-09:00  controller approves. no open alert.           APPROVED
-09:20  alert opened at 09:15. agent asks first.      HOLD
-09:45  alert has cleared. agent asks again.          HOLD
-09:50  someone approves, doesn't mention the hold.   HOLD
-09:55  controller looks at the hold, approves.       USABLE
-09:57  agent pays.                                   SEALED
-10:05  second approval, same invoice.                HOLD
+09:00  APPROVED  controller approves. no open alert.
+09:20  HOLD      alert opened at 09:15. agent asks first.
+09:45  HOLD      alert has cleared. agent asks again.
+09:50  HOLD      someone approves, doesn't mention the hold.
+09:55  USABLE    controller looks at the hold, approves.
+09:57  SEALED    agent pays.
+10:05  HOLD      second approval, same invoice.
 ```
 
 09:20 is easy. Anyone would stop there.
