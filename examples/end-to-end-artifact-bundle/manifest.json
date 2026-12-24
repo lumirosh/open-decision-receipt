@@ -2,19 +2,19 @@
   "claim_boundary": "Demonstrates bounded allow/refuse, immutable sealed-parent preservation, drift detection, append-only ReopenEvent, and linked revalidation child.",
   "profile": "illustrative certification-gated deployment",
   "relationships": {
-    "child_lifecycle": "DR-2026-08-16-c2e317-child-753e15",
-    "refused_attempt": "DR-2026-08-16-966799",
-    "reopen_event": "RE-eec44c4374cc",
-    "sealed_parent": "DR-2026-08-16-c2e317"
+    "child_lifecycle": "DR-2026-12-24-bfca66-child-e3fdf4",
+    "refused_attempt": "DR-2026-12-24-501684",
+    "reopen_event": "RE-5d1fa8587603",
+    "sealed_parent": "DR-2026-12-24-bfca66"
   },
   "sha256": {
     "allow-request.json": "7f64f9d27379e990678ffdedc77ae5121c1684b2bc5e873014739e3f29184b6c",
-    "allow-sealed-receipt.json": "5afa1eb794ac1a6d995233225d20674ff6b86becc58b2abaa50446767478444f",
+    "allow-sealed-receipt.json": "5bade480b5a905cebce0a81348637799d130b4240936420a012e41d5c951ac83",
     "authority-basis.yaml": "4b06c362e3f88d0f1f4342e76e29880fbcfdbcea9b752bd5e4f4a29f1bc334a9",
-    "child-revalidation.json": "8bacf2928058d3977eb980407400d3b37d1b26f7b450fa1a26c0f0b3b5e9ab19",
+    "child-revalidation.json": "6e8325d902e20f7d1a5f8d9f07749aafe812730eb39a821515bac3d6356ae658",
     "execution-evidence.json": "5c0f39d41bb9605edab55137c29b5b59221b144c2d07fb36bf53dc6abdbcedd0",
-    "refuse-receipt.json": "5c2e134bef69e3290049a9cc0472590d133dc74ae2c055fcd9a081fa6dfda31b",
+    "refuse-receipt.json": "2704b22d28f11055d56181e08b77533869a90400b1263f84983dcb3d414412a9",
     "refuse-request.json": "de0fd8d049aef5409b76e08319787dcba91ecf4605f1824a8117a1ea1c6477c9",
-    "reopen-event.json": "bff534995fc3b71e99161e894cbd363bbb710aafb420cf180fcd2be0c6d68571"
+    "reopen-event.json": "a46eda2feb6eb88a1d77ff6ab4d03805fbc35d5181ca9a58ddfd9f2339b5fd87"
   }
 }

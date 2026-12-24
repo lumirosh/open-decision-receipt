@@ -24,6 +24,8 @@ The reference lifecycle binds request, approval, and recorded execution to a can
 
 The executor still supplies the execution record. ODR does not independently observe a tool, external system, or real-world outcome, and it does not yet record a named comparison method/version or a separate `match | mismatch | insufficient_evidence` verdict. Integrations that require independent outcome assurance must provide trusted execution attestation or observation.
 
+So a sealed receipt keeps `outcome_state: indeterminate`, whatever the executor reported in `execution_result`. Until this change `seal()` wrote `confirmed` on its own, which said more than it knew. `status: sealed` with `reconciliation_required: false` means the recorded action matched its approval and nothing that was checked had changed. It does not mean the effect arrived. Receipts sealed earlier keep the old value and still verify; read their `confirmed` as "sealed", not as proof of the effect.
+
 ## The hash chain is not a signature scheme
 
 `dam_verify.chain` is tamper-evident, not tamper-proof. It can show that local receipt history was modified after the fact. It does not replace digital signatures, trusted timestamping, HSM-backed signing, or external notarization.

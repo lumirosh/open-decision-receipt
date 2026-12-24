@@ -205,10 +205,24 @@ def test_successful_consequence_consumes_single_use_authority(stores):
     assert receipt.authority["authorization_use"] == "single_use"
     assert receipt.authority["consumed_at"]
     assert receipt.authority["consumed_by_execution_hash"].startswith("sha256:")
-    assert receipt.execution["outcome_state"] == "confirmed"
+    assert receipt.execution["outcome_state"] == "indeterminate"
     assert receipt.execution["reconciliation_required"] is False
     with pytest.raises(ValueError, match="consumed"):
         seal(receipt, execution(receipt), bundles)
+
+
+@pytest.mark.parametrize("claim", [
+    {},
+    {"execution_result": "timeout: no answer from the bank"},
+    {"execution_result": "paid", "outcome_state": "confirmed"},
+])
+def test_seal_does_not_confirm_what_only_the_executor_said(stores, claim):
+    bundles, _, _ = stores
+    receipt = human_approve(verify_action(request(), bundles), bundles)
+    result = seal(receipt, execution(receipt) | claim, bundles)
+
+    assert result.status == SEALED
+    assert result.execution["outcome_state"] == "indeterminate"
 
 
 def test_committed_end_to_end_artifacts_validate():

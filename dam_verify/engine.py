@@ -715,8 +715,9 @@ def seal(
         r.flag(f"{concern['reason']} - sealing refused, reconciliation required")
         return r
 
+    # Sealing closes the record. It does not confirm the effect: the only voice here
+    # is the executor's own, so outcome_state stays "indeterminate".
     r.status = SEALED
-    r.execution["outcome_state"] = "confirmed"
     r.execution["reconciliation_required"] = False
     r.authority["consumed_by_execution_hash"] = sha256_of(r.execution)
     r.receipt = {
