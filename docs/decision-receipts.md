@@ -160,7 +160,11 @@ The field-by-field version, with the schema, the lifecycle and its limits, lives
 
 ## What it doesn’t do, and how to prove me wrong
 
-The code is a reference, not a product. It doesn’t stop anyone, check a login, sign anything or ring the bank. It matches the exact action and can’t yet read “up to 20,000”. If the evidence was false, it keeps a very tidy record of false evidence. And today it has no way to write down that a second party has confirmed the result, so rule 8 is only half built.
+The code is a reference, not a product, and the receipt is a witness, by design. Your gate stops things. Your login proves who someone is. Your keys sign. Your bank moves the money. The receipt sits beside them and keeps what they don’t: which yes, to exactly what, and whether it still held.
+
+It has two edges today. It matches the exact action, so it can’t yet read “up to 20,000”. And it has no field for a second party’s confirmation, so where rule 8 asks for one, it leaves the outcome open and says so.
+
+And any witness can be lied to. If the evidence was false, it keeps a very tidy record of false evidence.
 
 The question that decides whether any of this is worth the effort is simple. I haven’t answered it, and I haven’t seen anyone else do it either.
 
@@ -189,6 +193,6 @@ Then ask what came back.
 - Z. Wang, [ZeroGate](https://arxiv.org/abs/2609.25443), 2026
 - J. H. Saltzer, D. P. Reed and D. D. Clark, [End-to-End Arguments in System Design](https://web.mit.edu/Saltzer/www/publications/endtoend/endtoend.txt), 1984. The reason only the far end can confirm
 
-*Second edition, draft. The first edition, version 1.2 of 29 July 2026, is the longer specification with the project and MCP profiles. A companion essay, [Information Flow Is Not Workflow](https://github.com/lumirosh/jayal/blob/main/information-flow-is-not-workflow.md), asks the same questions without any code.*
+*Second edition, December 2026. The first edition, version 1.2 of 29 July 2026, is the longer specification with the project and MCP profiles. A companion essay, [Information Flow Is Not Workflow](https://github.com/lumirosh/jayal/blob/main/information-flow-is-not-workflow.md), asks the same questions without any code.*
 
 *Jayal Yadav is a systems security architect and the founder of LumiRosh.*
