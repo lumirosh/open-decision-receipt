@@ -3,10 +3,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "theresa-condition-freshness-demo.py"
+SCRIPT = ROOT / "scripts" / "condition-freshness-demo.py"
 
 
-def test_theresa_scenario_runs_five_states_with_human_verdicts():
+def test_release_scenario_runs_five_states_with_human_verdicts():
     run = subprocess.run(
         [sys.executable, str(SCRIPT)], cwd=ROOT, text=True,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,

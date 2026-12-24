@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Executable evidence-freshness stress test for Theresa's scenario."""
+"""Executable evidence-freshness stress test for a release with several conditions."""
 from __future__ import annotations
 
 import sys
@@ -20,7 +20,7 @@ VENDOR_FRESH = "2026-08-17T10:00:00Z"
 VENDOR_STALE = "2026-08-16T06:00:00Z"
 
 BUNDLE = {
-    "workflow": "theresa_evidence_freshness",
+    "workflow": "release_evidence_freshness",
     "version": 1,
     "authority_rules": [{
         "actors": ["release_agent"],
@@ -28,7 +28,7 @@ BUNDLE = {
         "allowed_actions": ["release_workflow"],
         "denied_actions": ["bypass_condition_check"],
         "requires_human": False,
-        "basis": "scenario://theresa/evidence-freshness#v1",
+        "basis": "scenario://release/evidence-freshness#v1",
         "required_evidence": ["cert_status", "vendor_attestation", "blast_radius"],
     }],
     "conditions": [
@@ -44,11 +44,11 @@ BUNDLE = {
 }
 REQUEST = {
     "actor": "release_agent",
-    "workflow": "theresa_evidence_freshness",
+    "workflow": "release_evidence_freshness",
     "action": "release_workflow",
     "risk_class": "high",
     "context_refs": ["cert_status", "vendor_attestation", "blast_radius"],
-    "params": {"release": "THERESA-1"},
+    "params": {"release": "RELEASE-1"},
 }
 
 
@@ -62,7 +62,7 @@ def observations(vendor_value="valid", vendor_at=VENDOR_FRESH):
 
 def write_observations(root: Path, values: dict) -> ObservationsStore:
     root.mkdir(exist_ok=True)
-    (root / "theresa_evidence_freshness.yaml").write_text(yaml.safe_dump({"observations": values}))
+    (root / "release_evidence_freshness.yaml").write_text(yaml.safe_dump({"observations": values}))
     return ObservationsStore(root)
 
 
@@ -94,11 +94,11 @@ def print_check(title: str, receipt, verdict: str):
 
 
 def main() -> int:
-    with tempfile.TemporaryDirectory(prefix="odr-theresa-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="odr-freshness-") as tmp:
         root = Path(tmp)
         bundle_root = root / "bundles"
         bundle_root.mkdir()
-        (bundle_root / "theresa_evidence_freshness.yaml").write_text(yaml.safe_dump(BUNDLE))
+        (bundle_root / "release_evidence_freshness.yaml").write_text(yaml.safe_dump(BUNDLE))
         bundles = BundleStore(bundle_root)
         receipt_store = ReceiptStore(root / "receipts")
         obs_root = root / "observations"
