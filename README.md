@@ -68,6 +68,25 @@ python scripts/missing-decision-demo.py
 
 `pre_commit_check()` asks whether an unspent approval can still be used, without spending it. When the policy is silent it holds, and names the missing decision, the roles that may settle this case and the owner of the rule. `open_decisions()` counts how often that happens. Forty approvals settle forty cases. They don't make a rule. [How it works](./docs/case-study-missing-decision.md).
 
+## The mandate was revoked. Then its source said "active" again.
+
+A suspension can end. A revocation can't. The policy has to say which is which, in one line: `final_values: [revoked]`.
+
+```bash
+python scripts/revoked-mandate-demo.py
+```
+
+```text
+                                                        policy silent   revoked is final
+09:05  Order A-1 is approved. The mandate is active.    USABLE          USABLE
+09:20  The customer revoked at 09:15. The agent asks.   HOLD            HOLD
+09:45  The source says "active" again. The agent asks.  HOLD            HOLD
+09:51  The controller approves A-1 once more.           USABLE          HOLD
+10:01  Another workflow uses the same mandate.          USABLE          HOLD
+```
+
+Once a check has recorded a final value, no later reading and no new approval brings the mandate back, in any workflow whose policy lists it. ODR knows only what a recorded check has read, so ask `pre_commit_check()` before every act. [How it works](./docs/lifecycle.md#before-the-commit-is-this-approval-still-usable).
+
 ## What the receipt preserves
 
 - **Authority:** the asserted approver or policy rule, scope, role, and validity window.

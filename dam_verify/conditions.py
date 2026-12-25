@@ -58,6 +58,8 @@ def evaluate_condition(definition: dict, observation: dict | None, evaluated_at:
     """Evaluate the only supported primitive, equality, failing closed on ambiguity."""
     if observation is None or definition.get("operator", "eq") != "eq":
         return UNKNOWN
+    if "final_values" in definition and not _valid_final_values(definition):
+        return UNKNOWN
     evaluated = _utc(evaluated_at)
     validated = _utc(observation.get("last_validated_at"))
     if evaluated is None or validated is None or validated > evaluated:
@@ -78,6 +80,30 @@ def evaluate_condition(definition: dict, observation: dict | None, evaluated_at:
     if "observed_value" not in observation or "expected_value" not in definition:
         return UNKNOWN
     return HOLDING if observation["observed_value"] == definition["expected_value"] else BREACHED
+
+
+def _valid_final_values(definition: dict) -> bool:
+    """A list of values that end things for good. The expected value cannot be one of them."""
+    final = definition["final_values"]
+    return isinstance(final, list) and bool(final) and definition.get("expected_value") not in final
+
+
+def ended_conditions(definitions: list[dict], results: list[dict | None]) -> dict[str, dict]:
+    """The conditions whose source was once seen with a value the policy calls final.
+
+    A later reading does not undo it. ``source_ref`` says what was observed, so it has to
+    name one thing (one mandate, one key) in the whole store, not a feed that many things share.
+    """
+    ended = {}
+    for definition in definitions:
+        if "final_values" not in definition or not _valid_final_values(definition):
+            continue
+        ref = definition.get("source_ref") or definition.get("ref")
+        seen = [detail for result in results if result for detail in result["conditions"].values()
+                if detail.get("source_ref") == ref and detail.get("observed_value") in definition["final_values"]]
+        if seen:
+            ended[condition_id(definition)] = min(seen, key=lambda detail: str(detail.get("last_validated_at") or ""))
+    return ended
 
 
 def _detail(definition: dict, observation: dict | None, state: str) -> dict:
@@ -105,6 +131,8 @@ def _detail(definition: dict, observation: dict | None, state: str) -> dict:
     for key in ("observation_id", "observation_digest", "retrieved_at", "expires_at"):
         if (observation or {}).get(key) is not None:
             detail[key] = observation[key]
+    if "final_values" in definition and _valid_final_values(definition) and detail["observed_value"] in definition["final_values"]:
+        detail["final"] = True
     return detail
 
 
@@ -154,6 +182,7 @@ def evaluate_conditions(
         bool(compensation)
         and comp_valid
         and aggregate != UNKNOWN
+        and not any(d.get("final") for d in per.values())  # nothing makes up for a value the policy calls final
         and holding_count >= compensation["k"]
     )
     holds = aggregate == HOLDING or applied
