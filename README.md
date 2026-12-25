@@ -70,19 +70,19 @@ python scripts/missing-decision-demo.py
 
 ## The mandate was revoked. Then its source said "active" again.
 
-A suspension can end. A revocation can't. The policy has to say which is which, in one line: `final_values: [revoked]`.
+A suspension can end. A revocation can't. The policy has to say which is which, in one line: `final_values: [revoked]`. The demo plays one morning twice, without that line and with it.
 
 ```bash
 python scripts/revoked-mandate-demo.py
 ```
 
 ```text
-                                                        policy silent   revoked is final
-09:05  Order A-1 is approved. The mandate is active.    USABLE          USABLE
-09:20  The customer revoked at 09:15. The agent asks.   HOLD            HOLD
-09:45  The source says "active" again. The agent asks.  HOLD            HOLD
-09:51  The controller approves A-1 once more.           USABLE          HOLD
-10:01  Another workflow uses the same mandate.          USABLE          HOLD
+is revoked final?      no      yes
+09:05 order approved   USABLE  USABLE
+09:20 mandate revoked  HOLD    HOLD
+09:45 active again     HOLD    HOLD
+09:51 approved again   USABLE  HOLD
+10:01 other workflow   USABLE  HOLD
 ```
 
 Once a check has recorded a final value, no later reading and no new approval brings the mandate back, in any workflow whose policy lists it. ODR knows only what a recorded check has read, so ask `pre_commit_check()` before every act. [How it works](./docs/lifecycle.md#before-the-commit-is-this-approval-still-usable).

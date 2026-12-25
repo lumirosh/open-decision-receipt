@@ -68,13 +68,13 @@ def run(final: bool) -> list[dict]:
         day = Morning(Path(folder), final)
         day.source_says("08:55", "active")
         first = day.approve("09:00", "A-1")
-        day.ask("09:05", first, "Order A-1 is approved. The mandate is active.")
+        day.ask("09:05", first, "order approved")
         day.source_says("09:15", "revoked")
-        day.ask("09:20", first, "The customer revoked at 09:15. The agent asks.")
+        day.ask("09:20", first, "mandate revoked")
         day.source_says("09:40", "active")
-        hold = day.ask("09:45", first, 'The source says "active" again. The agent asks.')
-        day.ask("09:51", day.approve("09:50", "A-1", hold=hold), "The controller approves A-1 once more.")
-        day.ask("10:01", day.approve("10:00", "R-1", flow="renewals"), "Another workflow uses the same mandate.")
+        hold = day.ask("09:45", first, "active again")
+        day.ask("09:51", day.approve("09:50", "A-1", hold=hold), "approved again")
+        day.ask("10:01", day.approve("10:00", "R-1", flow="renewals"), "other workflow")
         return day.told
 
 
@@ -83,9 +83,9 @@ def main() -> int:
     if "--json" in sys.argv[1:]:
         print(json.dumps({"policy_silent": silent, "revoked_is_final": final}, indent=2))
         return 0
-    print(f"{'':56}policy silent   revoked is final")
+    print(f"{'is revoked final?':23}{'no':8}yes")
     for a, b in zip(silent, final):
-        print(f"{a['at']}  {a['what']:49}{a['answer'].upper():16}{b['answer'].upper()}")
+        print(f"{a['at']} {a['what']:17}{a['answer'].upper():8}{b['answer'].upper()}")
     print(f"\nWhy, at {final[3]['at']}: {final[3]['reasons'][0].replace(str(TODAY) + 'T', '').replace(':00+00:00', '')}")
     return 0
 
