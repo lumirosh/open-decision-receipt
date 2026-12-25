@@ -493,7 +493,10 @@ def approve(
         raise ValueError(f"cannot approve with missing evidence: {r.check['missing']}")
     if _historical_review(r):
         raise ValueError("historical review requires a fresh decision for execution")
-    if r.check.get("failed_conditions"):
+    # A policy may state that k of n conditions are enough. What still failed stays on the receipt.
+    checked = [r.check.get("conditions"), r.check.get("conditions_at_execution")]
+    enough = checked[0] and all(result.get("holds") is True for result in checked if result)
+    if r.check.get("failed_conditions") and not enough:
         raise ValueError("cannot approve failed conditions directly; scoped revalidation is required")
     if r.authority.get("consumed_at"):
         raise ValueError("cannot approve consumed authority; reconciliation and a new decision are required")
