@@ -39,6 +39,7 @@ from .conditions import (
     canonical_condition_definitions,
     compensation_refused,
     condition_refs,
+    ended_conditions,
     evaluate_conditions,
     failed_conditions,
     HOLDING,
@@ -789,6 +790,10 @@ def pre_commit_check(
                 f"{cid}: this observation ({now['last_validated_at']}) is not newer than one already on record "
                 f"that says {latest['observed_value']!r} ({latest['last_validated_at']})"
             )
+    # A value the policy calls final ends the thing observed. Neither a later reading nor a new approval revives it.
+    ended = ended_conditions(bundle.get("conditions") or [], [*_recorded_condition_results(store), current])
+    reasons += [f"{cid}: {seen['observed_value']!r} was seen ({seen['last_validated_at']}) and the policy calls it final: "
+                "no later reading and no new approval changes that" for cid, seen in ended.items()]
     approved_at = _utc(r.authority.get("approved_at"))
     failed_since = sorted({
         cid for result in recorded if result.get("holds") is False
@@ -798,7 +803,7 @@ def pre_commit_check(
     })
     # What a cleared alert means is a question only once it has cleared, and only for an approval still in use.
     in_use = r.status == AUTHORIZED and not r.authority.get("consumed_at")
-    cleared = [cid for cid in failed_since if in_use
+    cleared = [cid for cid in failed_since if in_use and cid not in ended
                and not _contradicts(((current or {}).get("conditions") or {}).get(cid) or {})]
     if cleared and after_failure != "recheck":
         reasons.append(
@@ -836,8 +841,9 @@ def pre_commit_check(
                    "adoption": adoption},
         "approval": {key: r.authority.get(key) for key in ("approver", "approval_method", "approved_at")},
         "failed_since_approval": failed_since,
-        "needs_new_approval": bool(cleared and after_failure != "recheck") or bool(
-            in_use and concern.get("needs_new_approval")),
+        "final_conditions": sorted(ended),
+        "needs_new_approval": not ended and (bool(cleared and after_failure != "recheck") or bool(
+            in_use and concern.get("needs_new_approval"))),
         # Whoever approves next can name this hold and has then seen these too.
         "unmentioned_holds": unmentioned,
         "open_decisions": [{
@@ -901,11 +907,11 @@ def _unseen_holds(store: ReceiptStore, r: Receipt) -> tuple[str | None, list[str
     return None, list(latest.values())
 
 
-def _recorded_condition_results(store: ReceiptStore, workflow: str) -> list[dict]:
-    """Every condition result this store already holds for a workflow."""
+def _recorded_condition_results(store: ReceiptStore, workflow: str | None = None) -> list[dict]:
+    """Every condition result this store already holds, for one workflow or for all of them."""
     results = []
     for receipt in store.all():
-        if receipt.workflow == workflow:
+        if workflow in (None, receipt.workflow):
             results += [receipt.check.get("conditions"), receipt.check.get("conditions_at_execution")]
             results += [event.get("conditions") for event in store.events_for(receipt.decision_id)
                         if event.get("event_type") == "PreCommitCheckEvent"]
@@ -1106,6 +1112,12 @@ def late_finding(parent: Receipt, current: dict, evaluated_at: str) -> dict:
             basis = "held"
         elif len(current_ids) - failed < k:  # even if all unknowns held
             basis = "not_holding"
+        # The threshold cannot outvote a final value: it had come before the act, after it, or nobody can say.
+        final = {per[cid]["relation"] for cid in per if current["conditions"][cid].get("final")}
+        if NOT_HOLDING_AT_EXECUTION in final:
+            basis = "not_holding"
+        elif RELATION_UNKNOWN in final and basis == "held":
+            basis = "unknown"
     return {
         "executed_at": executed_at,
         "discovered_at": evaluated_at,
@@ -1216,8 +1228,12 @@ def revalidate(
     approver: str | None = None,
     approver_role: str | None = None,
     condition_ids: list[str] | None = None,
+    store: ReceiptStore | None = None,
 ) -> Receipt:
-    """Revalidate exactly the failed-condition scope on an immutable-parent child."""
+    """Revalidate exactly the failed-condition scope on an immutable-parent child.
+
+    Pass ``store`` so that a final value read by another check counts here too.
+    """
     if receipt.status != NEEDS_HUMAN_REVIEW:
         raise ValueError(f"cannot revalidate receipt in status '{receipt.status}'")
     bundle = bundles.resolve(receipt.workflow)
@@ -1239,6 +1255,14 @@ def revalidate(
             "scoped revalidation refused: the basis was not holding when the parent executed; "
             "a condition holding now cannot validate that execution - record a human disposition"
         )
+        return receipt
+    ended = ended_conditions(definitions, [
+        receipt.check.get("conditions"), receipt.check.get("conditions_at_execution"),
+        *(_recorded_condition_results(store) if store is not None else []),
+    ])
+    if ended:
+        # Checked before anything below overwrites the reading that shows it.
+        receipt.flag(f"scoped revalidation refused: {', '.join(sorted(ended))} reached a value the policy calls final")
         return receipt
     required_scope = sorted(receipt.check.get("revalidation_scope") or [])
     if not required_scope:

@@ -319,6 +319,7 @@
                   "observation_id": {"type": "string", "minLength": 1, "description": "Optional identifier of the observation at its source."},
                   "observation_digest": {"type": "string", "minLength": 1, "description": "Optional digest of the observation as received."},
                   "retrieved_at": {"type": "string", "format": "date-time", "description": "Optional time this observation was fetched. Fetching it again does not make it newer."},
+                  "final": {"const": true, "description": "Present when the observed value is one the policy lists under final_values. No compensation, later reading or new approval makes up for it."},
                   "expires_at": {"type": "string", "description": "Optional end the source itself puts on this answer, such as the exp of a signed status list. At or after it the state is stale, whatever max_age_seconds allows. Kept as received: a value that is not a date-time with an offset makes the state unknown."}
                 }
               }
