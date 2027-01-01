@@ -87,6 +87,16 @@ is revoked final?      no      yes
 
 Once a check has recorded a final value, no later reading and no new approval brings the mandate back, in any workflow whose policy lists it. ODR knows only what a recorded check has read, so ask `pre_commit_check()` before every act. [How it works](./docs/lifecycle.md#before-the-commit-is-this-approval-still-usable).
 
+## You wrote "stop". What stopped?
+
+Everyone tests the way in. Almost nobody tests the way out. This drill writes the stop the way people do in a hurry: for everyone, without the brackets, without saying who.
+
+```bash
+dam-verify stop-drill examples/end-to-end-artifact-bundle/authority-basis.yaml
+```
+
+For each stop it checks whether new work is refused, whether yesterday's approval is refused, and what else went down or started up with it. We ran it on our own last release first. 8 of 23 stops worked. Now all 23 do. [How it works, and what it doesn't show](./docs/stop-drill.md).
+
 ## What the receipt preserves
 
 - **Authority:** the asserted approver or policy rule, scope, role, and validity window.
