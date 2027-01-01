@@ -69,6 +69,9 @@ class BundleStore:
           basis: "runbook://cert-gated-deployment#v3"
       evidence_sources:
         certification_status: {version: 7, content: "cert VALID until ..."}
+
+    Actors, risk classes and actions are lists of exact names. A denial in any live rule for
+    the actor and risk class wins, whichever rule permits the action and in whatever order.
     """
 
     def __init__(self, root: Path):
@@ -113,8 +116,8 @@ def approver_authority_snapshot(
     if not bundle:
         return None
     gate = bundle.get("human_gate") or {}
-    allowed_roles = sorted(gate.get("allowed_roles") or [])
-    assigned_approvers = sorted((gate.get("role_assignments") or {}).get(approver_role) or [])
+    allowed_roles = sorted(_names(gate.get("allowed_roles")))
+    assigned_approvers = sorted(_names((gate.get("role_assignments") or {}).get(approver_role)))
     if approver_role not in allowed_roles or approver not in assigned_approvers:
         return None
     return {
@@ -134,13 +137,42 @@ def context_hash(evidence: dict) -> str:
     return sha256_of(evidence)
 
 
+def _names(value) -> list:
+    """Only a list names anything. ``"bot" in "robot"`` is true, so a bare string must match nobody."""
+    return value if isinstance(value, list) else []
+
+
+def _applies(rule: dict, req: dict) -> bool:
+    return (req["actor"] in _names(rule.get("actors"))
+            and req.get("risk_class", "high") in _names(rule.get("risk_classes")))
+
+
+def _denial(bundle: dict, req: dict) -> str | None:
+    """Why a live rule denies the action, or None. It wins over a permission in any other rule.
+
+    A rule that denies something must say exactly who, which risk classes and which actions.
+    If it does not, we cannot tell what it meant to stop, so it denies and says why.
+    """
+    for rule in bundle.get("authority_rules", []):
+        if not rule.get("denied_actions") or rule.get("revoked", False) or _expired(rule):
+            continue
+        basis = rule.get("basis", "unspecified")
+        for field in ("actors", "risk_classes", "denied_actions"):
+            names = _names(rule.get(field))
+            if not names or any(not isinstance(name, str) or "*" in name for name in names):
+                return f"rule '{basis}' denies actions, so its {field} must list exact names"
+        if _applies(rule, req) and req["action"] in rule["denied_actions"]:
+            return f"rule '{basis}' denies '{req['action']}'"
+    return None
+
+
 def _exact_rules(bundle: dict, req: dict) -> list[dict]:
+    if _denial(bundle, req):
+        return []
     return [
         rule for rule in bundle.get("authority_rules", [])
-        if req["actor"] in rule.get("actors", [])
-        and req.get("risk_class", "high") in rule.get("risk_classes", [])
-        and req["action"] in rule.get("allowed_actions", [])
-        and req["action"] not in rule.get("denied_actions", [])
+        if _applies(rule, req)
+        and req["action"] in _names(rule.get("allowed_actions"))
         and not rule.get("revoked", False)
         and not _expired(rule)
     ]
@@ -353,9 +385,13 @@ def verify_action(
     # 2. Find the rule governing this actor + risk class.
     applicable_rules = [
         rule for rule in bundle.get("authority_rules", [])
-        if req["actor"] in rule.get("actors", [])
-        and req.get("risk_class", "high") in rule.get("risk_classes", [])
+        if _applies(rule, req)
     ]
+    denial = _denial(bundle, req)
+    if denial:
+        r.status = DENIED
+        r.flag(f"{denial} - denied")
+        return r
     exact_rules = _exact_rules(bundle, req)
     if len(exact_rules) > 1:
         r.status = DENIED
@@ -387,8 +423,8 @@ def verify_action(
 
     # 3. Action must be inside the allowed set. Downstream structured-output
     # or runtime-control layers can consume this boundary.
-    if req["action"] in r.boundary["denied_actions"] or \
-       req["action"] not in r.boundary["allowed_actions"]:
+    if req["action"] in _names(r.boundary["denied_actions"]) or \
+       req["action"] not in _names(r.boundary["allowed_actions"]):
         r.status = DENIED
         r.flag(f"action '{req['action']}' outside allowed set {r.boundary['allowed_actions']}")
         return r
@@ -1349,8 +1385,7 @@ def revalidate(
 def _match_rule(bundle: dict, req: dict) -> dict | None:
     """Legacy action-less snapshot lookup; exact action paths use _exact_rules."""
     for rule in bundle.get("authority_rules", []):
-        if req["actor"] in rule.get("actors", []) and \
-           req.get("risk_class", "high") in rule.get("risk_classes", []):
+        if _applies(rule, req):
             return rule
     return None
 
