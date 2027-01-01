@@ -6,7 +6,10 @@ adds a stop, then asks three things:
 
   new work        can a new request still get through?
   already approved  can an approval given before the stop still be used?
-  everything else   what else stopped with it?
+  everything else   what else stopped with it, and did anything start?
+
+A stop can start something. When two rules permit the same action the engine refuses it, because
+it cannot tell which one applies. Revoke one of them and the other is suddenly clear.
 
 An action is drilled only after it has been seen to run without the stop. Otherwise
 "it stopped" would say nothing. Policies are changed in memory; no file, receipt or event is
@@ -102,7 +105,7 @@ def _name(work: dict) -> str:
 
 
 def drill(bundle: dict) -> dict:
-    """Drill every action the policy permits. ``failed`` lists the stops that did not stop."""
+    """Drill every action the policy permits. ``failed`` lists the stops that did not stop, or started something."""
     works = []
     for rule in bundle.get("authority_rules") or []:
         for actor in _names(rule.get("actors")):
@@ -111,12 +114,13 @@ def drill(bundle: dict) -> dict:
                     work = {"actor": actor, "risk_class": risk, "action": action}
                     if work not in works:
                         works.append(work)
-    running, not_drilled = {}, {}
+    running, not_drilled, idle = {}, {}, {}
     for work in works:
         receipt, why = _authorize(copy.deepcopy(bundle), work)
         if _usable(receipt, bundle):
             running[_name(work)] = (work, receipt)
         else:
+            idle[_name(work)] = work
             not_drilled[_name(work)] = why or receipt.findings[-1]["finding"]
 
     no_person = [name for name, (_, receipt) in running.items() if receipt.authority["approval_method"] == "policy"]
@@ -136,11 +140,13 @@ def drill(bundle: dict) -> dict:
                 "new_work_stopped": not still[name][0],
                 "already_approved_stopped": not still[name][1],
                 "also_stopped": [other for other, runs in still.items() if other != name and runs != (True, True)],
+                "started": [other for other, theirs in idle.items() if _usable(_authorize(stopped, theirs)[0], stopped)],
             })
     return {
         "workflow": bundle.get("workflow"),
         "running": list(running), "no_person_approves": no_person, "not_drilled": not_drilled, "results": results,
-        "failed": [r for r in results if not (r["new_work_stopped"] and r["already_approved_stopped"])],
+        "failed": [r for r in results
+                   if r["started"] or not (r["new_work_stopped"] and r["already_approved_stopped"])],
     }
 
 
@@ -159,6 +165,7 @@ def render(report: dict) -> str:
             others = len(r["also_stopped"])
             lines.append(f"  {r['stop']:31}{mark(r['new_work_stopped']):12}{mark(r['already_approved_stopped']):18}"
                          + (f"{others} of {len(report['running']) - 1}" if others else "nothing else"))
+            lines += [f"      STARTED by this stop: {other}" for other in r["started"]]
         if name in report["no_person_approves"]:
             lines.append("  Nobody approves this work, so taking approvers away does not stop it.")
     for name, why in report["not_drilled"].items():

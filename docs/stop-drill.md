@@ -54,7 +54,9 @@ For every action the policy allows today, it writes the stop eight ways and asks
 - **Already approved.** Can an approval given before the stop still be used? A screen can look right while yesterday's approval still works.
 - **Also stopped.** What else went down with it? In the run above, only the exact denial never takes anything healthy along. Stopping more may be what you want at two in the morning. It's better to know before.
 
-The command exits with 1 if any stop didn't stop.
+It also looks for the opposite: a stop that starts something. If two rules permit the same action, the engine refuses it, because it can't tell which one applies. Revoke one of them and the other is suddenly clear, so the action runs. If that other rule asks for no approver, nobody sees it. The drill prints `STARTED by this stop` and names the action.
+
+The command exits with 1 if any stop didn't stop, or if one started something.
 
 ## It was tried on us first
 

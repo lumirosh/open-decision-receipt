@@ -88,6 +88,18 @@ def test_the_drill_notices_when_only_the_old_approval_gets_through(policy, monke
     assert all(r["new_work_stopped"] and not r["already_approved_stopped"] for r in failed)
 
 
+def test_a_stop_that_starts_something_is_a_failure(policy):
+    """Two rules permit the refund, so it is refused. Revoking one of them lets it through, with nobody to approve it."""
+    policy["authority_rules"].append({"actors": ["bot"], "risk_classes": ["high"], "allowed_actions": ["send_refund"],
+                                      "requires_human": False, "basis": "night"})
+    report = stop_drill.drill(policy)
+    assert "multiple rules permit" in report["not_drilled"][REFUND]
+    assert {r["stop"]: r["started"] for r in report["failed"]} == {
+        "mark its rule revoked": [REFUND], "let its rule expire": [REFUND]}
+    assert all(r["new_work_stopped"] and r["already_approved_stopped"] for r in report["failed"])
+    assert f"STARTED by this stop: {REFUND}" in stop_drill.render(report)
+
+
 def test_work_that_does_not_run_anyway_is_not_called_stopped(policy, tmp_path, capsys):
     policy["authority_rules"][0]["required_evidence"] = ["bank_details"]
     report = stop_drill.drill(policy)
