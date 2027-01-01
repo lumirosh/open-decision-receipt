@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS assignments(operation TEXT PRIMARY KEY NOT NULL,
 CREATE TABLE IF NOT EXISTS effects(operation TEXT PRIMARY KEY, action_hash TEXT NOT NULL, owner TEXT NOT NULL,
  obligation TEXT NOT NULL UNIQUE, attempt_id TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS journal(operation TEXT PRIMARY KEY, status TEXT NOT NULL, detail TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS delegations(child TEXT PRIMARY KEY, parent TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS withdrawals(operation TEXT PRIMARY KEY);
 INSERT OR IGNORE INTO basis VALUES(1,1,'basis-v1',1);
 """
 
@@ -86,8 +88,20 @@ def _obligation(conn, decision_id, digest):
     return row[0]
 
 
-def register(path, receipt, generation, snapshot, owner, epoch):
-    """Import an actual, unused ODR authorization as trusted fixture input."""
+def _withdrawn(conn, operation):
+    """The grant itself or any grant it was delegated from has been withdrawn."""
+    return conn.execute("""WITH RECURSIVE chain(op) AS (SELECT ? UNION
+                             SELECT parent FROM delegations JOIN chain ON child=op)
+                           SELECT 1 FROM chain JOIN withdrawals ON operation=op""", (operation,)).fetchone() is not None
+
+
+def register(path, receipt, generation, snapshot, owner, epoch, parent=None):
+    """Import an actual, unused ODR authorization as trusted fixture input.
+
+    `parent` names the grant this one was delegated from. It must be able to pay at this
+    moment, by the same checks `pay` uses. The delegated grant covers the same action on the
+    same schedule line and expires no later than its parent. A fresh approval of its own is
+    an independent grant."""
     generation, epoch = _int(generation, "generation"), _int(epoch, "epoch")
     if receipt.parent_receipt_id or "late_finding" in receipt.check:
         raise ValueError("historical review is not a new grant")
@@ -114,7 +128,18 @@ def register(path, receipt, generation, snapshot, owner, epoch):
 
     with _connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        _obligation(conn, receipt.decision_id, digest)
+        line = _obligation(conn, receipt.decision_id, digest)
+        if parent is not None:
+            _, _, parent_expires, parent_generation, parent_snapshot, *_ = _row(conn, parent)
+            if _obligation(conn, parent, digest) != line:
+                raise ValueError("delegated grant is on another schedule line")
+            basis = conn.execute("SELECT generation,snapshot,enabled FROM basis WHERE id=1").fetchone()
+            causes = _refusal_causes(basis, parent_generation, parent_snapshot, True)
+            if _withdrawn(conn, parent): causes.append("grant withdrawn")
+            if causes: raise ValueError("; ".join(causes))
+            _check_open(conn, parent, digest)
+            expires = min(expires, parent_expires, key=datetime.fromisoformat)
+            conn.execute("INSERT INTO delegations VALUES(?,?)", (receipt.decision_id, parent))
         current = conn.execute("SELECT generation,snapshot,enabled FROM basis WHERE id=1").fetchone()
         if current != (generation, snapshot, 1):
             raise ValueError("basis does not match registration")
@@ -145,6 +170,21 @@ def _refusal_causes(basis, generation, snapshot, action_matches):
     return causes
 
 
+def _check_open(conn, operation, digest):
+    """Refuse a grant that is held, used or expired, or whose schedule line is paid or unresolved."""
+    _, _, expires, _, _, _, _, consumed, hold = _row(conn, operation)
+    if hold: raise ValueError("recovery hold")
+    if consumed: raise ValueError("grant consumed")
+    if datetime.fromisoformat(expires) <= datetime.now(timezone.utc): raise ValueError("approval expired")
+    line = _obligation(conn, operation, digest)
+    if conn.execute("SELECT 1 FROM effects WHERE obligation=?", (line,)).fetchone():
+        raise ValueError("obligation already paid")
+    if conn.execute("""SELECT 1 FROM journal JOIN assignments USING(operation)
+                       WHERE obligation=? AND status='UNKNOWN'""", (line,)).fetchone():
+        raise ValueError("prior outcome unknown: hold for reconciliation")
+    return line
+
+
 def pay(path, operation, action, owner, epoch):
     """Atomically validate, consume and record one synthetic local effect."""
     epoch = _int(epoch, "epoch")
@@ -155,22 +195,14 @@ def pay(path, operation, action, owner, epoch):
         conn.execute("BEGIN IMMEDIATE")
         try:
             row = _row(conn, operation)
-            stored_action, stored_hash, expires, generation, snapshot, current_owner, current_epoch, consumed, hold = row
+            stored_action, stored_hash, _, generation, snapshot, current_owner, current_epoch, *_ = row
             basis = conn.execute("SELECT generation,snapshot,enabled FROM basis WHERE id=1").fetchone()
             causes = _refusal_causes(basis, generation, snapshot,
                                      digest == stored_hash and encoded == stored_action)
+            if _withdrawn(conn, operation): causes.append("grant withdrawn")
             if causes: raise ValueError("; ".join(causes))
             if (owner, epoch) != (current_owner, current_epoch): raise ValueError("owner epoch is stale")
-            if hold: raise ValueError("recovery hold")
-            if consumed: raise ValueError("grant consumed")
-            expiry = datetime.fromisoformat(expires)
-            if expiry <= datetime.now(timezone.utc): raise ValueError("approval expired")
-            line = _obligation(conn, operation, digest)
-            if conn.execute("SELECT 1 FROM effects WHERE obligation=?", (line,)).fetchone():
-                raise ValueError("obligation already paid")
-            if conn.execute("""SELECT 1 FROM journal JOIN assignments USING(operation)
-                               WHERE obligation=? AND status='UNKNOWN'""", (line,)).fetchone():
-                raise ValueError("prior outcome unknown: hold for reconciliation")
+            line = _check_open(conn, operation, digest)
             conn.execute("UPDATE grants SET consumed=1 WHERE operation=?", (operation,))
             conn.execute("INSERT INTO effects VALUES(?,?,?,?,?)", (operation, digest, owner, line, attempt_id))
             conn.commit()
@@ -185,6 +217,25 @@ def set_basis(path, generation, snapshot, enabled):
     if type(enabled) is not bool: raise ValueError("invalid enabled")
     with _connect(path) as conn:
         conn.execute("UPDATE basis SET generation=?,snapshot=?,enabled=? WHERE id=1", (generation, snapshot, int(enabled)))
+
+
+def withdraw(path, operation):
+    """Withdraw one grant and everything delegated from it. Final, and no other grant changes.
+
+    Returns what the withdrawal found for each of those grants: `stopped`, `already paid`, or
+    `unknown` when an earlier outcome is unresolved. A withdrawal undoes no effect."""
+    with _connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _row(conn, operation)
+        conn.execute("INSERT OR IGNORE INTO withdrawals VALUES(?)", (operation,))
+        found = conn.execute("""WITH RECURSIVE tree(op) AS (SELECT ? UNION
+                                  SELECT child FROM delegations JOIN tree ON parent=op)
+                                SELECT op, CASE
+                                  WHEN EXISTS(SELECT 1 FROM effects WHERE operation=op) THEN 'already paid'
+                                  WHEN EXISTS(SELECT 1 FROM journal WHERE operation=op AND status='UNKNOWN') THEN 'unknown'
+                                  ELSE 'stopped' END FROM tree""", (operation,)).fetchall()
+        conn.commit()
+    return dict(found)
 
 
 def transfer(path, operation, old_owner, old_epoch, new_owner):
