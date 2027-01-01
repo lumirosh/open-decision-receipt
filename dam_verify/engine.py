@@ -69,6 +69,9 @@ class BundleStore:
           basis: "runbook://cert-gated-deployment#v3"
       evidence_sources:
         certification_status: {version: 7, content: "cert VALID until ..."}
+
+    Actions are exact names. A denial in any live rule for the actor and risk class wins,
+    whichever rule permits the action and in whatever order they are written.
     """
 
     def __init__(self, root: Path):
@@ -134,13 +137,33 @@ def context_hash(evidence: dict) -> str:
     return sha256_of(evidence)
 
 
+def _denial(bundle: dict, req: dict) -> str | None:
+    """Why a live rule for this actor and risk class denies the action, or None.
+
+    A denial in any such rule wins over a permission in another. ``denied_actions`` holds
+    exact action names; an entry that is not one denies, so a stop is never silently ignored.
+    """
+    for rule in bundle.get("authority_rules", []):
+        if (req["actor"] not in rule.get("actors", [])
+                or req.get("risk_class", "high") not in rule.get("risk_classes", [])
+                or rule.get("revoked", False) or _expired(rule)):
+            continue
+        denied, basis = rule.get("denied_actions") or [], rule.get("basis", "unspecified")
+        if not isinstance(denied, list) or any(not isinstance(name, str) or "*" in name for name in denied):
+            return f"denied_actions in rule '{basis}' must list exact action names"
+        if req["action"] in denied:
+            return f"rule '{basis}' denies '{req['action']}'"
+    return None
+
+
 def _exact_rules(bundle: dict, req: dict) -> list[dict]:
+    if _denial(bundle, req):
+        return []
     return [
         rule for rule in bundle.get("authority_rules", [])
         if req["actor"] in rule.get("actors", [])
         and req.get("risk_class", "high") in rule.get("risk_classes", [])
         and req["action"] in rule.get("allowed_actions", [])
-        and req["action"] not in rule.get("denied_actions", [])
         and not rule.get("revoked", False)
         and not _expired(rule)
     ]
@@ -356,6 +379,11 @@ def verify_action(
         if req["actor"] in rule.get("actors", [])
         and req.get("risk_class", "high") in rule.get("risk_classes", [])
     ]
+    denial = _denial(bundle, req)
+    if denial:
+        r.status = DENIED
+        r.flag(f"{denial} - denied")
+        return r
     exact_rules = _exact_rules(bundle, req)
     if len(exact_rules) > 1:
         r.status = DENIED
