@@ -7,6 +7,7 @@ Usage:
     python -m dam_verify.cli pre-commit <decision_id>            (ask before acting; exit 1 means hold)
     python -m dam_verify.cli seal     <decision_id> --result success
     python -m dam_verify.cli open-decisions                      (what the policies leave open)
+    python -m dam_verify.cli stop-drill <policy.yaml>            (does a stop stop it? exit 1 means no)
     python -m dam_verify.cli replay   <decision_id>
     python -m dam_verify.cli grammar  <decision_id>
     python -m dam_verify.cli chain
@@ -24,6 +25,7 @@ from pathlib import Path
 import yaml
 from jsonschema import Draft202012Validator
 
+from . import stop_drill
 from .engine import BundleStore, ReceiptStore, verify_action, approve, pre_commit_check, seal, watch
 from .okf import promote_receipt_bundle
 from .open_decisions import open_decisions
@@ -77,6 +79,7 @@ def main(argv=None):
     a = sub.add_parser("approve"); a.add_argument("decision_id"); a.add_argument("--approver", required=True); a.add_argument("--approver-role", required=True); a.add_argument("--resolves-hold", metavar="EVENT_ID")
     pc = sub.add_parser("pre-commit"); pc.add_argument("decision_id")
     sub.add_parser("open-decisions")
+    sd = sub.add_parser("stop-drill"); sd.add_argument("policy_file"); sd.add_argument("--json", action="store_true")
     s = sub.add_parser("seal");    s.add_argument("decision_id"); s.add_argument("--result", default="success")
     sub.add_parser("watch")
     sh = sub.add_parser("show");   sh.add_argument("decision_id")
@@ -91,6 +94,10 @@ def main(argv=None):
 
     if args.cmd == "validate":
         return _validate(args.receipt_file)
+    elif args.cmd == "stop-drill":
+        report = stop_drill.drill(stop_drill.load(args.policy_file))
+        print(json.dumps(report, indent=2) if args.json else stop_drill.render(report))
+        return 0 if report["results"] and not report["failed"] else 1
     elif args.cmd == "verify":
         req = json.loads(Path(args.action_file).read_text())
         r = verify_action(req, bundles)
