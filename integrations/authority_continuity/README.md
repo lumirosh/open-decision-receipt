@@ -24,3 +24,18 @@ Disabling the basis stops every grant that relies on it. `withdraw(path, operati
 A grant can be delegated only while it could itself pay, and the delegated grant expires no later than its parent. After the basis changes, a fresh approval is registered as an independent grant, without `parent`.
 
 The tests use two independent grants for the same action. With different actions, an implementation that withdraws by action instead of by grant gives the same answers and looks correct. Callers of `withdraw`, and the `parent` given to `register`, are trusted fixture inputs. A delegation that was never recorded cannot be followed.
+
+## The reply was lost, and someone has a fresh permission
+
+A payment is sent, the reply is lost, and the first approval ends. A second person holds a valid approval for the same bill and sends it again with a new ID. Every permission check passes. The second approval says they may pay. It doesn't say the first payment didn't happen.
+
+| The first attempt | The same bill is | The second attempt | Payments |
+|---|---|---|---|
+| paid | one schedule line | refused: already paid | 1 |
+| didn't pay, and nobody knows | one schedule line | refused until settled | 0 |
+| didn't pay, withdrawn, then reconciled | one schedule line | paid | 1 |
+| paid | entered as two schedule lines | paid again | 2 |
+
+`reconcile(path, operation)` settles an open attempt as `RECONCILED` or `NO EFFECT`. Finding no payment isn't enough for `NO EFFECT`, because the first request may still be on its way. Withdraw its grant first, so it can never pay, and then look. This is exact here because grants and payments share one database. Against a real payment provider, the provider has to confirm that it will refuse the first request.
+
+The last row is the limit of this example: it can't see that two schedule lines are the same bill.
