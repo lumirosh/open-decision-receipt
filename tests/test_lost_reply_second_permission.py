@@ -69,6 +69,16 @@ def test_it_did_not_pay_but_nobody_knows_that_yet(tmp_path):
     assert ac.effect_count(db) == 0
 
 
+def test_nobody_recorded_the_lost_reply(tmp_path):
+    db, first, second = two_approvals(tmp_path)
+    assert first_attempt(db, first, commits=False) == "Unknown"
+    assert ac.journal_status(db, first.decision_id) is None
+    assert pay(db, second, "b") == "paid"
+    with pytest.raises(ValueError, match="already paid"):
+        pay(db, first, "a")
+    assert ac.effect_count(db) == 1
+
+
 def test_it_can_no_longer_pay_so_the_bill_is_free_again(tmp_path):
     db, first, second = two_approvals(tmp_path)
     first_attempt(db, first, commits=False)
