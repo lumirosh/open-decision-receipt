@@ -269,7 +269,7 @@ def handover(path, registry, requested):
         if (record["approval_id"] != record["operation"] or record["action_hash"] != digest
                 or (record["old_owner"], record["old_epoch"]) != (owner, epoch)):
             raise ValueError("handover binding conflict")
-        conn.execute("INSERT INTO journal VALUES(?,?,?) ON CONFLICT(operation) DO UPDATE SET status='UNKNOWN',detail=excluded.detail WHERE journal.status <> 'RECONCILED'",
+        conn.execute("INSERT INTO journal VALUES(?,?,?) ON CONFLICT(operation) DO UPDATE SET status='UNKNOWN',detail=excluded.detail WHERE journal.status NOT IN ('RECONCILED','NO EFFECT')",
                      (record["operation"], "UNKNOWN", json.dumps({"decision_id": requested["decision_id"]}, sort_keys=True)))
         conn.commit()
         conn.execute("BEGIN IMMEDIATE")
@@ -283,12 +283,24 @@ def handover(path, registry, requested):
 
 
 def reconcile(path, operation):
+    """Settle what one attempt did: `RECONCILED` (it paid), `NO EFFECT`, or `UNKNOWN`.
+
+    Finding no effect is not enough, because the attempt may still be on its way. It is final only
+    once the grant is withdrawn, so that the attempt can never pay. Until then the line stays held."""
     with _connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         effect = conn.execute("SELECT action_hash FROM effects WHERE operation=?", (operation,)).fetchone()
         grant = conn.execute("SELECT action_hash FROM grants WHERE operation=?", (operation,)).fetchone()
-        status = "RECONCILED" if effect and grant and effect[0] == grant[0] else "UNKNOWN"
-        conn.execute("INSERT INTO journal VALUES(?,?,?) ON CONFLICT(operation) DO UPDATE SET status=excluded.status WHERE journal.status <> 'RECONCILED'", (operation, status, "local synthetic effect lookup"))
-        return conn.execute("SELECT status FROM journal WHERE operation=?", (operation,)).fetchone()[0]
+        if effect:
+            status = "RECONCILED" if grant and effect[0] == grant[0] else "UNKNOWN"
+        else:
+            status = "NO EFFECT" if grant and _withdrawn(conn, operation) else "UNKNOWN"
+        conn.execute("""INSERT INTO journal VALUES(?,?,?) ON CONFLICT(operation) DO UPDATE SET status=excluded.status
+                        WHERE journal.status NOT IN ('RECONCILED','NO EFFECT')""",
+                     (operation, status, "local synthetic effect lookup"))
+        settled = conn.execute("SELECT status FROM journal WHERE operation=?", (operation,)).fetchone()[0]
+        conn.commit()
+    return settled
 
 
 def journal_status(path, operation):
